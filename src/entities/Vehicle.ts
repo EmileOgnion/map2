@@ -1,13 +1,10 @@
 import * as THREE from '../engine';
-import { mergeBoxes, vertexColorMaterial, wreckMaterial } from '../core/geo';
 import { City } from '../world/City';
 import { BOUND, clamp, damp, angleDiff } from '../config';
-import { buildLivery } from './Livery';
-import { mcvHullParts, mcvTurretParts, mcvLivery, MCV_TURRET_AT, MCV_MUZZLE } from './Mcv';
 import { carAssets, rigMesh, CarAssets, DoorRole } from './car/CarKit';
 import { carDef } from './car/models';
 
-export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'police' | 'ambulance' | 'firetruck' | 'mcv';
+export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'ambulance' | 'firetruck' | 'bus';
 export interface VehicleSpec {
   name: string;
   wheel: number; // tyre diameter
@@ -17,26 +14,24 @@ export interface VehicleSpec {
   accel: number;
   grip: number;
   colors: number[];
-  /** Divides incoming damage (armoured vehicles). */
-  armor?: number;
 }
 const PRIUS_COLORS = [0xd9dde2, 0xf4f4f2, 0x1b1c1f, 0x2a4f8f, 0x9a1c26, 0x7d868c, 0xe6c94a];
 export const SPECS: Record<VehicleKind, VehicleSpec> = {
   prius: { name: 'プリウス', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 40, accel: 10.5, grip: 7.6, colors: PRIUS_COLORS },
   alphard: { name: 'アルファード', wheel: 0.74, len: 5.0, wid: 1.9, maxSpeed: 34, accel: 8.2, grip: 6.6, colors: [0xf6f5f0, 0xf6f5f0, 0x17181b, 0xc4c8cc, 0x3b3f46] },
   taxi: { name: 'プリウス タクシー', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 38, accel: 10, grip: 7.4, colors: [0xf7c21a] },
-  police: { name: 'パトカー', wheel: 0.68, len: 4.85, wid: 1.8, maxSpeed: 46, accel: 13, grip: 8, colors: [0xf2f2f2] },
   ambulance: { name: '救急車', wheel: 0.78, len: 5.6, wid: 1.95, maxSpeed: 38, accel: 9, grip: 6.8, colors: [0xf4f4f1] },
-  mcv: { name: '16式機動戦闘車', wheel: 1.24, len: 8.0, wid: 2.7, maxSpeed: 29, accel: 7.5, grip: 6.4, colors: [0x4c5439], armor: 6 },
   firetruck: { name: '消防車', wheel: 1.02, len: 7.6, wid: 2.35, maxSpeed: 31, accel: 6.2, grip: 6, colors: [0xd3191c] },
+  bus: { name: 'バス', wheel: 0.96, len: 8.4, wid: 2.34, maxSpeed: 27, accel: 5.2, grip: 6, colors: [0xf1ead6] },
 };
 
-let hullGeo: THREE.BufferGeometry | null = null;
-let hullLivery: THREE.Mesh | null = null;
-let turretGeo: THREE.BufferGeometry | null = null;
-const HOP = 0.75; // seconds a blown-up car spends in the air
 
-export type Driver = 'none' | 'player' | 'ai' | 'police';
+export type Driver = 'none' | 'player' | 'ai';
+
+// the player's manual gearbox: top speed of each gear in km/h for a 144 km/h Prius; other vehicles scale with their own top speed
+const GEAR_TOPS = [15, 30, 50, 80, 120, 144];
+export const GEARS = GEAR_TOPS.length;
+const PLAYER_ACCEL = 0.5; // share of the car's full acceleration that the player gets (lower = gentler)
 const push = { x: 0, z: 0 };
 const probe = { x: 0, z: 0 };
 
@@ -52,58 +47,31 @@ export class Vehicle {
   throttle = 0; // -1..1
   steer = 0; // -1..1 (positive = left)
   handbrake = false;
+  gear = 1; // 1..GEARS, only limits the player
   driver: Driver = 'none';
-  health = 100;
-  impact = 0; // strongest hit this frame (m/s), read by effects/audio/damage
+  /** The driver is the one looking: not drawn. */
+  seenFromInside = false;
+  impact = 0; // strongest hit this frame (m/s), read by effects and audio
   ai: any = null; // owned by Traffic
   roll = 0;
   pitch = 0;
   readonly radius: number;
-  /** Traversable gun turret (16式 only); its rotation.y is the traverse relative to the hull. */
-  readonly turret: THREE.Mesh | null = null;
-  gunT = 0; // seconds until the main gun is reloaded
-  /** Seconds left before a wrecked car blows up; negative while the fuse is not lit. */
-  fuse = -1;
-  exploded = false;
-  burnT = 0; // seconds the wreck keeps burning
-  private hopT = 0;
-  private hopSpin = 0;
   /** Skinned road cars: bones, how far each door is open (0..1) and where it is heading. */
-  private car: { assets: CarAssets; bones: THREE.Bone[]; open: Float32Array; want: Float32Array; closeT: number; spin: number; steer: number; crewed: boolean } | null = null;
+  private car: { assets: CarAssets; bones: THREE.Bone[]; open: Float32Array; want: Float32Array; closeT: number; spin: number; steer: number; crewed: boolean };
 
   constructor(readonly kind: VehicleKind, color?: number) {
     this.spec = SPECS[kind];
     const c = color ?? this.spec.colors[Math.floor(Math.random() * this.spec.colors.length)];
-    const def = carDef(kind);
-    if (def) {
-      const assets = carAssets(def, kind, c), { mesh, bones } = rigMesh(assets), n = assets.rig.doors.length;
-      this.mesh = mesh;
-      this.car = { assets, bones, open: new Float32Array(n), want: new Float32Array(n), closeT: 0, spin: 0, steer: 0, crewed: true };
-      this.mesh.rotation.order = 'YXZ';
-      this.radius = this.spec.wid * 0.5 + 0.12;
-      this.animate(0);
-      return;
-    }
-    // the 16式 is still built from merged boxes: hull, printed markings and a turret that traverses
-    hullGeo ??= mergeBoxes(mcvHullParts(this.spec.wid, this.spec.len, this.spec.wheel));
-    hullLivery ??= buildLivery(mcvLivery(this.spec.wid, this.spec.len));
-    this.mesh = new THREE.Mesh(hullGeo, vertexColorMaterial);
-    this.mesh.castShadow = true;
-    this.mesh.add(hullLivery.clone());
-    turretGeo ??= mergeBoxes(mcvTurretParts());
-    this.turret = new THREE.Mesh(turretGeo, vertexColorMaterial);
-    this.turret.castShadow = true;
-    this.turret.position.set(...MCV_TURRET_AT);
-    this.mesh.add(this.turret);
+    const assets = carAssets(carDef(kind), kind, c), { mesh, bones } = rigMesh(assets), n = assets.rig.doors.length;
+    this.mesh = mesh;
+    this.car = { assets, bones, open: new Float32Array(n), want: new Float32Array(n), closeT: 0, spin: 0, steer: 0, crewed: true };
     this.mesh.rotation.order = 'YXZ';
     this.radius = this.spec.wid * 0.5 + 0.12;
+    this.animate(0);
   }
 
   get speed() {
     return this.vx * Math.sin(this.heading) + this.vz * Math.cos(this.heading);
-  }
-  get wrecked() {
-    return this.health <= 0;
   }
   place(x: number, z: number, heading: number) {
     this.pos.set(x, 0, z);
@@ -115,7 +83,7 @@ export class Vehicle {
   /** Nose-up/down angle of the ground under the car. */
   private slope(city: City) {
     const fx = Math.sin(this.heading) * 1.5, fz = Math.cos(this.heading) * 1.5;
-    return -Math.atan2(city.roadHeight(this.pos.x + fx, this.pos.z + fz) - city.roadHeight(this.pos.x - fx, this.pos.z - fz), 3);
+    return -Math.atan2(city.roadHeight(this.pos.x + fx, this.pos.z + fz, this.pos.y) - city.roadHeight(this.pos.x - fx, this.pos.z - fz, this.pos.y), 3);
   }
   /** Sit on the terrain immediately (after spawning or teleporting). */
   settle(city: City) {
@@ -131,6 +99,16 @@ export class Vehicle {
     return out;
   }
 
+  /** How far the front wheels can turn (rad) at a forward speed (m/s). */
+  lock(vf: number) {
+    // less lock at speed; the player keeps more of it only when steering hard, so small corrections stay small
+    const drop = this.driver === 'player' ? 0.46 - 0.16 * this.steer * this.steer : 0.46;
+    let lock = 0.62 - drop * clamp(Math.abs(vf) / this.spec.maxSpeed, 0, 1);
+    // traffic has narrow corners to get round, the long vehicles most of all
+    if (this.driver === 'ai') lock *= 1.4;
+    return lock;
+  }
+
   update(dt: number, city: City, gripScale: number) {
     this.impact = 0;
     const moving = this.vx * this.vx + this.vz * this.vz > 0.0004;
@@ -142,12 +120,18 @@ export class Vehicle {
     let vf = this.vx * fx + this.vz * fz;
     let vl = this.vx * sx + this.vz * sz;
 
-    let thr = this.driver === 'none' || this.wrecked ? 0 : this.throttle;
+    let thr = this.driver === 'none' ? 0 : this.throttle;
     const offroad = false;
-    const maxSpeed = s.maxSpeed * (offroad ? 0.55 : 1) * (this.health < 30 ? 0.7 : 1);
+    const maxSpeed = s.maxSpeed * (offroad ? 0.55 : 1);
     if (thr > 0) {
       if (vf < -0.5) vf += 22 * dt * thr; // braking out of reverse
-      else vf += s.accel * thr * Math.max(0, 1 - vf / maxSpeed) * dt;
+      else {
+        const player = this.driver === 'player';
+        const cap = player ? (maxSpeed * GEAR_TOPS[this.gear - 1]) / GEAR_TOPS[GEARS - 1] : maxSpeed;
+        // the player's engine still pulls at the top speed, else drag would stop the car short of it
+        const accel = s.accel * (player ? PLAYER_ACCEL : 1), pull = maxSpeed * (player ? 1.5 : 1);
+        if (vf <= cap) vf = Math.min(cap, vf + accel * thr * Math.max(0, 1 - vf / pull) * dt);
+      }
     } else if (thr < 0) {
       if (vf > 0.5) vf += 24 * dt * thr; // brakes
       else vf += s.accel * 0.6 * thr * Math.max(0, 1 + vf / (maxSpeed * 0.3)) * dt;
@@ -155,14 +139,15 @@ export class Vehicle {
     // rolling resistance + drag
     const drag = (this.driver === 'none' ? 2.2 : 0.5) + Math.abs(vf) * 0.012 + (offroad ? 1.2 : 0);
     vf -= Math.sign(vf) * Math.min(Math.abs(vf), drag * dt);
+    // after a downshift the engine holds the car back until it is within the gear's speed
+    const limit = (maxSpeed * GEAR_TOPS[this.gear - 1]) / GEAR_TOPS[GEARS - 1];
+    if (this.driver === 'player' && vf > limit) vf = Math.max(limit, vf - 8 * dt);
     if (this.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 13 * dt);
     const grip = (this.handbrake ? 1.6 : s.grip) * gripScale;
     const slide = Math.abs(vl);
     vl *= Math.exp(-grip * dt);
 
-    // steering: less lock at speed
-    const lock = 0.62 - 0.46 * clamp(Math.abs(vf) / s.maxSpeed, 0, 1);
-    this.steerAngle = damp(this.steerAngle, this.steer * lock, 9, dt);
+    this.steerAngle = damp(this.steerAngle, this.steer * this.lock(vf), 9, dt);
     this.heading += ((vf * Math.tan(this.steerAngle)) / (s.len * 0.62)) * dt;
 
     this.vx = fx * vf + sx * vl;
@@ -194,7 +179,7 @@ export class Vehicle {
       this.vx *= 0.5;
       this.vz *= 0.5;
     }
-    this.pos.y = damp(this.pos.y, city.roadHeight(this.pos.x, this.pos.z), 14, dt);
+    this.pos.y = damp(this.pos.y, city.roadHeight(this.pos.x, this.pos.z, this.pos.y), 14, dt);
     this.pitch = damp(this.pitch, this.slope(city), 8, dt);
     this.roll = damp(this.roll, clamp(-this.steerAngle * vf * 0.012 + (slide > 2 ? Math.sign(vl) * 0.03 : 0), -0.09, 0.09), 6, dt);
     this.sync();
@@ -208,19 +193,21 @@ export class Vehicle {
   /** Open or close the doors with a role ('all' = every door and the tailgate). With `holdFor` they shut again by themselves. */
   setDoors(role: DoorRole | 'all', open: boolean, holdFor = 0) {
     const c = this.car;
-    if (!c || this.exploded) return;
+    if (!c) return;
     c.assets.rig.doors.forEach((d, i) => {
       if (role === 'all' || d.role === role) c.want[i] = open ? 1 : 0;
     });
     c.closeT = open ? holdFor : 0;
   }
-  get hasDoors() {
-    return !!this.car;
-  }
-  get doorsOpen() {
-    return !!this.car && this.car.want.some((w) => w > 0);
-  }
   /** Side (+1 left, -1 right) and distance along the car at which the driver gets in and out. */
+  /** Where the driver's eyes are. */
+  eye(out: THREE.Vector3) {
+    const [x, y, seatZ] = this.car.assets.rig.seat, // cars: leaning a little towards the windscreen; the bus sits back, or its wheel would be under the chin
+      z = seatZ + (this.kind === 'bus' ? -0.1 : 0.22),
+      s = Math.sin(this.heading), c = Math.cos(this.heading);
+    return out.set(this.pos.x + x * c + z * s, this.pos.y + y + 0.75 - z * Math.sin(this.pitch), this.pos.z - x * s + z * c);
+  }
+
   get driverDoor() {
     const seat = this.car?.assets.rig.seat;
     return seat ? { side: Math.sign(seat[0]) || 1, z: seat[2] - 0.15 } : { side: 1, z: 0 };
@@ -253,88 +240,13 @@ export class Vehicle {
         bone.position.set(rest[0] + d.side * 0.13 * out * out * (3 - 2 * out), rest[1], rest[2] - d.amount * back * back * (3 - 2 * back));
       }
     });
-    const crewed = this.driver !== 'none' && !this.exploded;
+    const crewed = this.driver !== 'none' && !this.seenFromInside;
     if (crewed !== c.crewed || dt === 0) {
       c.crewed = crewed;
       if (rig.driver >= 0) c.bones[rig.driver].scale.setScalar(crewed ? 1 : 1e-4);
     }
   }
 
-  damage(impact: number) {
-    if (impact > 5) this.hurt((impact - 5) * 2.2);
-  }
-  /** Blown up: the shell turns to soot, is thrown into the air and burns for a while. */
-  blowUp() {
-    this.exploded = true;
-    this.health = 0;
-    this.fuse = -1;
-    this.burnT = 14;
-    this.hopT = HOP;
-    this.hopSpin = (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.35);
-    this.driver = 'none';
-    this.throttle = this.steer = 0;
-    if (this.car) {
-      // burnt-out shell: soot over the same cut-out skin, no glass left
-      this.mesh.material = this.car.assets.wreck;
-      return;
-    }
-    this.mesh.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m === this.mesh || m === this.turret) m.material = wreckMaterial;
-      else m.visible = false; // lettering burns off
-    });
-  }
-  /** Back to factory condition (traffic reuses abandoned cars). */
-  restore() {
-    this.health = 100;
-    this.fuse = -1;
-    this.burnT = this.hopT = 0;
-    if (!this.exploded) return;
-    this.exploded = false;
-    if (this.car) {
-      this.mesh.material = this.car.assets.materials;
-      return;
-    }
-    this.mesh.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m === this.mesh || m === this.turret) m.material = vertexColorMaterial;
-      else m.visible = true;
-    });
-  }
-  /** The blast tosses the wreck up and lets it drop back, rocking as it lands. */
-  animateWreck(dt: number) {
-    if (this.hopT <= 0) return;
-    this.hopT = Math.max(0, this.hopT - dt);
-    const t = 1 - this.hopT / HOP, arc = Math.sin(t * Math.PI);
-    this.sync();
-    this.mesh.position.y += arc * 1.5;
-    this.mesh.rotation.z += arc * this.hopSpin;
-    this.mesh.rotation.x += arc * 0.18;
-    if (this.turret) this.turret.rotation.y += dt * 2.5 * (1 - t);
-  }
-  /** Lose health, scaled down by armour. */
-  hurt(amount: number) {
-    this.health = Math.max(0, this.health - amount / (this.spec.armor ?? 1));
-  }
-  /** Turn the turret towards a world heading, at a limited traverse rate. Returns the remaining error in radians. */
-  aimTurret(worldYaw: number, dt: number) {
-    const t = this.turret;
-    if (!t) return 0;
-    const diff = angleDiff(worldYaw - this.heading, t.rotation.y);
-    t.rotation.y += clamp(diff, -1.4 * dt, 1.4 * dt);
-    return Math.abs(diff);
-  }
-  /** Muzzle position and firing direction of the main gun (pitch and roll are ignored). */
-  muzzle(out: { x: number; y: number; z: number; dx: number; dz: number }) {
-    const a = this.heading + (this.turret?.rotation.y ?? 0);
-    const tx = this.pos.x + Math.sin(this.heading) * MCV_TURRET_AT[2], tz = this.pos.z + Math.cos(this.heading) * MCV_TURRET_AT[2];
-    out.dx = Math.sin(a);
-    out.dz = Math.cos(a);
-    out.x = tx + out.dx * MCV_MUZZLE.reach;
-    out.z = tz + out.dz * MCV_MUZZLE.reach;
-    out.y = this.pos.y + MCV_TURRET_AT[1] + MCV_MUZZLE.height;
-    return out;
-  }
 }
 
 const ca = { x: 0, z: 0 }, cb = { x: 0, z: 0 };
@@ -345,7 +257,7 @@ export function collideVehicles(list: Vehicle[], onHit?: (a: Vehicle, b: Vehicle
     for (let b = a + 1; b < list.length; b++) {
       const B = list[b];
       const dx = A.pos.x - B.pos.x, dz = A.pos.z - B.pos.z;
-      if (dx * dx + dz * dz > 49) continue;
+      if (dx * dx + dz * dz > 49 || Math.abs(A.pos.y - B.pos.y) > 2.5) continue; // one on a deck, one below
       if (A.driver === 'none' && B.driver === 'none' && A.vx === 0 && A.vz === 0 && B.vx === 0 && B.vz === 0) continue;
       for (let i = 0; i < 2; i++)
         for (let j = 0; j < 2; j++) {

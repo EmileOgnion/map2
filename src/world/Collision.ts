@@ -9,6 +9,7 @@ export interface Box {
 interface Poly {
   pts: Float32Array; // x,z pairs, counter-clockwise (positive shoelace area in x-z)
   top: number;
+  base: number; // nothing below this height touches it (walls of an elevated road)
   x0: number;
   z0: number;
   x1: number;
@@ -39,14 +40,14 @@ export class CollisionWorld {
   }
 
   /** `pts` must be counter-clockwise in x-z (positive shoelace area). */
-  addPoly(pts: ArrayLike<number>, top: number) {
+  addPoly(pts: ArrayLike<number>, top: number, base = -Infinity) {
     const a = Float32Array.from(pts);
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let i = 0; i < a.length; i += 2) {
       x0 = Math.min(x0, a[i]); x1 = Math.max(x1, a[i]);
       z0 = Math.min(z0, a[i + 1]); z1 = Math.max(z1, a[i + 1]);
     }
-    const p: Poly = { pts: a, top, x0, z0, x1, z1, mark: 0 };
+    const p: Poly = { pts: a, top, base, x0, z0, x1, z1, mark: 0 };
     this.count++;
     for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++)
       for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) {
@@ -77,7 +78,7 @@ export class CollisionWorld {
           const poly = list[q];
           if (poly.mark === stamp) continue;
           poly.mark = stamp;
-          if (y >= poly.top || p.x < poly.x0 - r || p.x > poly.x1 + r || p.z < poly.z0 - r || p.z > poly.z1 + r) continue;
+          if (y >= poly.top || y < poly.base || p.x < poly.x0 - r || p.x > poly.x1 + r || p.z < poly.z0 - r || p.z > poly.z1 + r) continue;
           const a = poly.pts, n = a.length;
           if (contains(poly, p.x, p.z)) {
             // centre is inside: leave through the nearest edge
@@ -151,7 +152,7 @@ export class CollisionWorld {
         if (!list) continue;
         for (let q = 0; q < list.length; q++) {
           const b = list[q];
-          if (y >= b.top || x < b.x0 - margin || x > b.x1 + margin || z < b.z0 - margin || z > b.z1 + margin) continue;
+          if (y >= b.top || y < b.base || x < b.x0 - margin || x > b.x1 + margin || z < b.z0 - margin || z > b.z1 + margin) continue;
           if (contains(b, x, z)) return true;
           if (margin <= 0) continue;
           const a = b.pts, n = a.length;

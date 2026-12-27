@@ -1,20 +1,21 @@
-"""Bake the real locations of chain stores inside the map into public/osaka/stores.json.
+"""Bake the real locations of chain stores inside the map into public/maps/<id>/stores.json.
 
 Source: OpenStreetMap via the Overpass API  (c) OpenStreetMap contributors, ODbL.
 Only street-level branches are kept (basement and upper-floor branches have no shopfront on the street),
 and only chains the game knows how to draw (see BRANDS; the kinds match SPECS in src/world/Stores.ts).
 
 Output: [[kind, x, z, branch], ...] in local metres (x = east, z = south), the same frame as map.json.
-Run:  python tools/fetch_stores.py        (the raw download is cached in tools/.cache)
+Run:  python tools/fetch_stores.py <map id>   (see cells.py; the raw download is cached in tools/.cache)
 """
 import json, math, os, re, time, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'public', 'osaka', 'stores.json')
-CACHE = os.path.join(ROOT, 'tools', '.cache', 'osm_shops.json')
 
-# must match tools/fetch_osaka.py
-S, W, N, E = 34.6435, 135.5010, 34.6560, 135.5180
+# the same cell as tools/fetch_map.py (see cells.py)
+from cells import ID, S, W, N, E, OUT as CELL_DIR
+
+OUT = os.path.join(CELL_DIR, 'stores.json')
+CACHE = os.path.join(ROOT, 'tools', '.cache', f'osm_shops_{ID}.json')
 LAT0, LON0 = (S + N) / 2, (W + E) / 2
 M_LAT = 110920.0
 M_LON = 111320.0 * math.cos(math.radians(LAT0))

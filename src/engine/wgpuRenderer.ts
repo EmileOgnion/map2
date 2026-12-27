@@ -1,4 +1,4 @@
-// Zero-dependency WebGPU renderer for Osaka City.
+// Zero-dependency WebGPU renderer for CITY MAP.
 // Implements:
 //  - GPU Compute frustum culling + drawIndexedIndirect / drawIndirect for InstancedMesh
 //  - Single-write batched DrawData & Skinned Bone Storage Buffers (zero per-draw uniform calls)

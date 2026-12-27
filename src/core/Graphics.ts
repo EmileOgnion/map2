@@ -26,6 +26,24 @@ const PRESETS: Record<GraphicsLevel, Preset> = {
 const SCALE_STEPS = [1, 0.85, 0.7, 0.55];
 const KEY = 'velabay.graphics'; // kept so existing settings survive the rename
 
+/** The quality chosen last time, or the device's default. */
+export function savedLevel(): GraphicsLevel {
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(KEY);
+  } catch {
+    /* storage unavailable */
+  }
+  return GRAPHICS_LEVELS.includes(saved as GraphicsLevel) ? (saved as GraphicsLevel) : THREE.IS_IOS ? 'low' : 'high';
+}
+export function saveLevel(level: GraphicsLevel) {
+  try {
+    localStorage.setItem(KEY, level);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 /** Graphics quality: presets, native CSM shadows, analytical sky IBL, fast HDR post-FX and adaptive resolution. */
 export class Graphics {
   level: GraphicsLevel;
@@ -40,15 +58,7 @@ export class Graphics {
     private env: Environment,
     private city: City,
   ) {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(KEY);
-    } catch {
-      /* storage unavailable */
-    }
-    this.level = GRAPHICS_LEVELS.includes(saved as GraphicsLevel)
-      ? (saved as GraphicsLevel)
-      : (THREE.IS_IOS ? 'low' : 'high');
+    this.level = savedLevel();
     this.apply(this.level, false);
   }
 
@@ -64,12 +74,7 @@ export class Graphics {
     this.level = level;
     this.step = 0;
     const p = this.preset;
-    if (persist)
-      try {
-        localStorage.setItem(KEY, level);
-      } catch {
-        /* storage unavailable */
-      }
+    if (persist) saveLevel(level);
     setModelDetail(p.detail);
     this.city.setDetail(p.detail);
 

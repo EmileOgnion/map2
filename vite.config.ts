@@ -1,8 +1,188 @@
-import { defineConfig } from 'vite';
+import { spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, type Plugin } from 'vite';
+
+const PLACE_ID = /^p(\d{7})_(\d{8})$/; // see src/world/cells.ts
+
+/**
+ * Downloads the map of a place chosen anywhere in Japan (src/ui/japanPicker.ts) into public/maps/<id>/ by
+ * running the tools/ scripts, so it needs Python with numpy, requests and Pillow. Dev server only.
+ */
+function placeDownload(): Plugin {
+  const path = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+  const log = (text: string) => console.log(`[地図ダウンロード] ${text}`);
+  /** Runs a tools/ script, passing on what it prints to this console as it goes. */
+  const python = (script: string, id: string) =>
+    new Promise<void>((done, failed) => {
+      const env = { ...process.env, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
+      const child = spawn(process.env.PYTHON || 'python', [path('./tools/' + script), id], { cwd: path('./'), timeout: 15 * 60_000, env });
+      let errors = '';
+      child.stdout.setEncoding('utf8').on('data', (text: string) => process.stdout.write(text));
+      child.stderr.setEncoding('utf8').on('data', (text: string) => {
+        errors += text;
+        process.stderr.write(text);
+      });
+      child.on('error', failed); // python itself could not be started
+      child.on('close', (code) => {
+        if (code === 0) return done();
+        if (errors.includes('NOROADS')) return failed(new Error('この場所には車の走れる道がありません。別の場所を選んでください。'));
+        failed(new Error(errors.trim().split('\n').pop() || `${script} が終了コード ${code} で止まりました`));
+      });
+    });
+  /** code -> '横浜市西区' and so on, from the table GSI's own map uses. */
+  const municipalities = async () => {
+    const js = await (await fetch('https://maps.gsi.go.jp/js/muni.js', { signal: AbortSignal.timeout(10_000) })).text();
+    const rows = js.matchAll(/MUNI_ARRAY\["(\d+)"\]\s*=\s*'\d+,[^,]*,\d+,([^']*)'/g);
+    return new Map(Array.from(rows, (m) => [Number(m[1]), m[2].replace(/\s/g, '')]));
+  };
+  /** The address at one point: null out at sea. */
+  const addressAt = async (lat: number, lon: number) => {
+    try {
+      const r = await fetch(`https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat=${lat}&lon=${lon}`, { signal: AbortSignal.timeout(10_000) });
+      return ((await r.json()) as any).results ?? null;
+    } catch {
+      return null;
+    }
+  };
+  /** The address there (city, ward and town), for the menus. */
+  const nameOf = async (lat: number, lon: number) => {
+    let at = await addressAt(lat, lon);
+    // the middle of the square may be water (a harbour, a river): look further and further around it
+    for (let r = 300; !at && r <= 900; r += 300)
+      for (let k = 0; !at && k < 8; k++)
+        at = await addressAt(lat + (r * Math.cos((k * Math.PI) / 4)) / 110920, lon + (r * Math.sin((k * Math.PI) / 4)) / (111320 * Math.cos((lat * Math.PI) / 180)));
+    const town = at?.lv01Nm && at.lv01Nm !== '－' ? String(at.lv01Nm) : '';
+    const city = at ? ((await municipalities().catch(() => null))?.get(Number(at.muniCd)) ?? '') : '';
+    return city + town || `${lat.toFixed(3)}, ${lon.toFixed(3)}`;
+  };
+  let busy = false;
+  return {
+    name: 'place-download',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__places/add', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end(message);
+        };
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return fail(405, 'POST JSON only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', async () => {
+          try {
+            const { id } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const m = typeof id === 'string' ? PLACE_ID.exec(id) : null;
+            const lat = Number(m?.[1]) / 1e5, lon = Number(m?.[2]) / 1e5;
+            if (!(lat >= 20 && lat <= 46 && lon >= 122 && lon <= 154)) return fail(400, '日本の中の場所を選んでください。');
+            const index = path('./public/maps/index.json');
+            const read = (): { id: string; name: string; lat: number; lon: number }[] => (existsSync(index) ? JSON.parse(readFileSync(index, 'utf8')) : []);
+            let place = read().find((p) => p.id === id);
+            if (!place) {
+              if (busy) return fail(409, 'ほかの場所をダウンロード中です。終わってからもう一度試してください。');
+              busy = true;
+              const started = Date.now();
+              try {
+                log(`開始 ${id}（緯度 ${lat} 経度 ${lon}）`);
+                await python('fetch_map.py', id);
+                log('店舗を取得中');
+                await python('fetch_stores.py', id).catch(() => log('店舗は取得できませんでした（店なしで続けます）'));
+                place = { id, name: await nameOf(lat, lon), lat, lon };
+                writeFileSync(index, JSON.stringify([...read(), place]));
+                log(`完了 ${place.name}（${Math.round((Date.now() - started) / 1000)}秒）`);
+              } catch (err) {
+                log(`失敗: ${err instanceof Error ? err.message : String(err)}`);
+                throw err;
+              } finally {
+                busy = false;
+              }
+            }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify(place));
+          } catch (err) {
+            fail(500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
+    },
+  };
+}
+
+/**
+ * Save endpoint of the map editor (editor.html). Dev server only; the built game has no way to write.
+ * Each map cell (?cell=, see src/world/cells.ts) is saved on its own. The files as they were before the first save are
+ * kept in map_backups/<cell>/original/, and the ones before the latest save in map_backups/<cell>/previous/.
+ */
+function mapEditorSave(): Plugin {
+  const path = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+  const isOutline = (p: unknown) => Array.isArray(p) && p.length >= 6 && p.length % 2 === 0 && p.every(Number.isFinite);
+  return {
+    name: 'map-editor-save',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__editor/save', (req, res) => {
+        const fail = (code: number, message: string) => {
+          res.statusCode = code;
+          res.end(message);
+        };
+        // only this server's own pages may write
+        const origin = req.headers.origin;
+        if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return fail(405, 'POST JSON only');
+        if (origin && new URL(origin).host !== req.headers.host) return fail(403, 'cross-origin');
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          try {
+            const cell = new URL(req.url ?? '', 'http://x').searchParams.get('cell') ?? '';
+            if (!PLACE_ID.test(cell)) return fail(400, 'unknown map');
+            const data = `./public/maps/${cell}/`;
+            const { buildings, green, stores, nodes, edges, base } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const valid =
+              Array.isArray(buildings) && buildings.every((b) => Number.isFinite(b[0]) && isOutline(b[1])) &&
+              Array.isArray(green) && green.every(isOutline) &&
+              Array.isArray(stores) && stores.every((s) => typeof s[0] === 'string' && Number.isFinite(s[1]) && Number.isFinite(s[2]));
+            if (!valid) return fail(400, 'invalid map data');
+            for (const dir of ['original', 'previous']) {
+              mkdirSync(path(`./map_backups/${cell}/${dir}`), { recursive: true });
+              for (const name of ['map.json', 'stores.json']) {
+                const from = path(data + name), to = path(`./map_backups/${cell}/${dir}/${name}`);
+                if (existsSync(from) && (dir === 'previous' || !existsSync(to))) copyFileSync(from, to);
+              }
+            }
+            const file = path(data + 'map.json');
+            const map = JSON.parse(readFileSync(file, 'utf8'));
+            // the whole road network, since cutting a road adds to both lists and roads can be removed
+            if (edges !== undefined) {
+              const count = Array.isArray(nodes) && nodes.length % 2 === 0 && nodes.every(Number.isFinite) ? nodes.length / 2 : 0;
+              const isNode = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < count;
+              const ok = count > 0 && Array.isArray(edges) && edges.length > 0 && edges.every((e) =>
+                Array.isArray(e) && (e.length === 9 || (e.length === 10 && [1, 2, 3].includes(e[9]))) && isNode(e[0]) && isNode(e[1]) && e.slice(2, 7).every(Number.isFinite) &&
+                Array.isArray(e[7]) && e[7].length >= 4 && e[7].length % 2 === 0 && e[7].every(Number.isFinite) &&
+                Number.isInteger(e[8]) && e[8] >= 0 && e[8] <= 5);
+              if (!ok) return fail(400, 'invalid road data');
+              if (base !== map.edges.length) return fail(409, 'the map has changed: reload the editor');
+              map.nodes = nodes;
+              map.edges = edges;
+            }
+            writeFileSync(file, JSON.stringify({ ...map, buildings, green }));
+            writeFileSync(path(data + 'stores.json'), JSON.stringify(stores));
+            res.end('ok');
+          } catch (err) {
+            fail(500, String(err));
+          }
+        });
+      });
+    },
+  };
+}
 
 // Relative base so the build works both at the domain root and under a
 // sub-path such as GitHub Pages (https://<user>.github.io/<repo>/).
 export default defineConfig({
   base: './',
   build: { chunkSizeWarningLimit: 800 },
+  plugins: [mapEditorSave(), placeDownload()],
 });

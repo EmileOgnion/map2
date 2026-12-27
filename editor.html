@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>マップエディタ</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #10141c; color: #e8ecf2; font: 13px/1.5 "Yu Gothic UI", Meiryo, sans-serif; }
+      body { display: flex; }
+      aside { width: 250px; flex: none; padding: 12px; box-sizing: border-box; overflow-y: auto; background: #1a2030; border-right: 1px solid #2c3550; }
+      main { flex: 1; position: relative; min-width: 0; }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+      #stage { position: absolute; inset: 0; background: #000; }
+      #stage[hidden] { display: none; }
+      #photo { width: 100%; height: 100%; object-fit: contain; display: block; }
+      #sides { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; align-items: center; }
+      #wait { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font-size: 20px; font-weight: bold; }
+      #stage.busy { background: transparent; } /* the map stays in sight while shooting */
+      #stage.busy #wait { display: flex; }
+      #wait span { padding: 14px 28px; border-radius: 8px; background: rgba(0, 0, 0, 0.75); color: #fff; }
+      #stage.busy :is(#photo, #side-name, .turn) { display: none; }
+      #side-name { background: rgba(0, 0, 0, 0.7); border-radius: 6px; padding: 5px 12px; font-weight: bold; }
+      .turn { position: absolute; top: 50%; transform: translateY(-50%); font-size: 22px; padding: 16px 12px; }
+      #prev-side { left: 12px; }
+      #next-side { right: 12px; }
+      /* the game takes its picture out of sight */
+      #camera { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; }
+      h1 { font-size: 16px; margin: 0 0 8px; }
+      h2 { font-size: 12px; margin: 14px 0 6px; color: #8fa0c0; }
+      button, select { font: inherit; color: inherit; background: #2a344c; border: 1px solid #3d4a6a; border-radius: 6px; padding: 5px 8px; }
+      button { cursor: pointer; }
+      button.on { background: #3a6df0; border-color: #6f97ff; }
+      button:disabled { opacity: 0.4; cursor: default; }
+      .row { display: flex; flex-wrap: wrap; gap: 6px; }
+      label { display: block; }
+      select { width: 100%; margin-top: 6px; }
+      input[type=number] { font: inherit; color: inherit; background: #2a344c; border: 1px solid #3d4a6a; border-radius: 6px; padding: 4px 8px; width: 80px; }
+      #height-row { margin-bottom: 8px; }
+      #height-row[hidden] { display: none; }
+      #info { min-height: 3em; white-space: pre-line; }
+      #status { margin-top: 8px; color: #9cf07a; white-space: pre-line; }
+      #status.err { color: #ff8080; }
+      .help { color: #aab4c8; font-size: 12px; white-space: pre-line; }
+      .help b { color: #e8ecf2; }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h1>マップエディタ</h1>
+      <div class="row">
+        <button id="save">保存</button>
+        <button id="shoot">写真で見る</button>
+        <button id="undo">元に戻す</button>
+        <button id="redo">やり直す</button>
+      </div>
+      <div id="status"></div>
+
+      <button id="japan">マップ選択</button>
+
+      <h2>操作モード</h2>
+      <div class="row" id="modes">
+        <button data-mode="pan">移動 (H)</button>
+        <button data-mode="select">選択 (V)</button>
+        <button data-mode="building">建物を描く (B)</button>
+        <button data-mode="green">緑地を描く (G)</button>
+        <button data-mode="road">高架を指定 (R)</button>
+        <button data-mode="cut">道を区切る (C)</button>
+        <button data-mode="erase">道を消す (X)</button>
+        <button data-mode="join">道を繋ぐ (J)</button>
+        <button data-mode="lanes">車線を指定 (L)</button>
+      </div>
+      <select id="lanes">
+        <option value="1">片側1車線</option>
+        <option value="2" selected>片側2車線</option>
+        <option value="3">片側3車線</option>
+        <option value="0">指定なし（元の幅）</option>
+      </select>
+      <div class="row" style="margin-top: 10px">
+          <button data-mode="store">店を置く (S)</button>
+      </div>
+      <select id="kind"></select>
+
+      <h2>表示</h2>
+      <label><input type="checkbox" data-layer="photo" checked /> 航空写真</label>
+      <label><input type="checkbox" data-layer="roads" checked /> 道路</label>
+      <label><input type="checkbox" data-layer="buildings" checked /> 建物</label>
+      <label><input type="checkbox" data-layer="green" checked /> 緑地</label>
+      <label><input type="checkbox" data-layer="stores" checked /> 店</label>
+
+      <h2>選択中</h2>
+      <div id="info">なし</div>
+      <label id="height-row" hidden>高さ <input type="number" id="height" min="2" max="200" step="0.5" /> m</label>
+      <button id="remove" disabled>削除 (Delete)</button>
+
+      <h2>操作方法</h2>
+      <div class="help"><b>ホイール</b>: 拡大・縮小
+<b>表示の移動</b>: 移動モード(H)でドラッグ、スペースを押しながらドラッグ、右ドラッグ、または何もない所をドラッグ
+<b>図形をドラッグ</b>: 移動
+<b>頂点をドラッグ</b>: 変形
+<b>辺をダブルクリック</b>: 頂点を追加
+<b>頂点を右クリック</b>: 頂点を削除
+<b>描画中</b>: クリックで点を打ち、Enterか最初の点で確定。Backspaceで1点戻る。Escで中止
+<b>高架の指定</b>: 道路や歩道をクリックで切り替え。そのままドラッグすると、なぞった同じ種類の道も同じになります
+<b>道を区切る</b>: 道の上をクリックすると、そこに区切り（水色の点）が入り、別々に高架を指定できます
+<b>道を消す</b>: 道の上をクリックすると、区切りから区切りまで（赤く表示）を消します。一部だけ消すときは先に区切ります
+<b>道を繋ぐ</b>: 道の上をクリックして始め、曲がる所をクリックし、別の道の上をクリックで完成（Enterなら行き止まりで完成）。高速道路につなぐと高速道路になります。一方通行の道は引いた向きに走ります。Escで中止
+<b>車線の指定</b>: 車線数を選んで車道をクリックかドラッグ（緑: 1、青: 2、紫: 3）。矢印のある道は一方通行で、その向きの車線数（上下線が別の道なら両方をクリック）
+<b>写真で見る</b>: 保存して、中央の十字の場所を斜め45度から撮った完成イメージを、南・西・北・東の4方向で表示します（左右の矢印で切り替え、Escで閉じる）
+<b>Ctrl+S</b>: 保存
+<b>Ctrl+Z / Ctrl+Y</b>: 戻す / やり直す</div>
+    </aside>
+    <main>
+      <canvas id="view"></canvas>
+      <div id="stage" hidden>
+        <img id="photo" alt="完成イメージ" />
+        <div id="wait"><span>少々お待ちください…</span></div>
+        <div id="sides">
+          <span id="side-name"></span>
+          <button id="close-photo">閉じる（編集に戻る）</button>
+        </div>
+        <button id="prev-side" class="turn" title="向きを左へ（←）">◀</button>
+        <button id="next-side" class="turn" title="向きを右へ（→）">▶</button>
+      </div>
+    </main>
+    <script type="module" src="/src/editor/editor.ts"></script>
+  </body>
+</html>

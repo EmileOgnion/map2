@@ -11,6 +11,12 @@ export class CameraRig {
   private idle = 0;
   private focus = new THREE.Vector3();
   private initialised = false;
+  /** See through the eyes of whoever is walking, driving or flying; kept for next time. */
+  first = localStorage.getItem('view.first') === 'on';
+  private heading: number | null = null;
+  constructor(readonly camera: THREE.PerspectiveCamera) {
+    if (this.first) this.pitch = 0.02;
+  }
   shake = 0;
   /** Extra distance and focus height for large vehicles (the airliner). */
   extraDist = 0;
@@ -18,13 +24,52 @@ export class CameraRig {
   /** Terrain height lookup so the camera never dips below the ground. */
   groundAt: (x: number, z: number) => number = () => 0;
 
-  constructor(readonly camera: THREE.PerspectiveCamera) {}
-
   /** Direction the camera looks along on the ground plane (unit x,z). */
   forward(out: { x: number; z: number }) {
     out.x = -Math.sin(this.yaw);
     out.z = -Math.cos(this.yaw);
     return out;
+  }
+
+  toggle() {
+    this.first = !this.first;
+    localStorage.setItem('view.first', this.first ? 'on' : 'off');
+    this.pitch = this.first ? 0.02 : 0.28;
+    this.initialised = false;
+    this.camera.near = 0.3;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** The view from `eye`. The mouse looks around; in a vehicle it turns with it and drifts back to straight ahead. */
+  updateFirst(dt: number, input: Input, eye: THREE.Vector3, vehicleHeading: number | null, speed: number) {
+    if (input.mouseDX !== 0 || input.mouseDY !== 0) this.idle = 0;
+    else this.idle += dt;
+    this.yaw -= input.mouseDX * 0.0024;
+    this.pitch = clamp(this.pitch + input.mouseDY * 0.0024, -0.7, 0.9);
+    if (vehicleHeading !== null) {
+      if (this.heading !== null) this.yaw += angleDiff(vehicleHeading, this.heading);
+      if (this.idle > 1.2 && Math.abs(speed) > 1.5) {
+        this.yaw += angleDiff(vehicleHeading + Math.PI, this.yaw) * (1 - Math.exp(-4 * dt));
+        this.pitch = damp(this.pitch, 0.02, 2, dt);
+      }
+    }
+    this.heading = vehicleHeading;
+    const cam = this.camera, cp = Math.cos(this.pitch);
+    cam.position.copy(eye);
+    if (this.shake > 0.001) {
+      cam.position.x += (Math.random() - 0.5) * this.shake * 0.4;
+      cam.position.y += (Math.random() - 0.5) * this.shake * 0.4;
+      this.shake *= Math.exp(-6 * dt);
+    }
+    this.focus.set(eye.x - Math.sin(this.yaw) * cp * 10, eye.y - Math.sin(this.pitch) * 10, eye.z - Math.cos(this.yaw) * cp * 10);
+    cam.lookAt(this.focus);
+    this.initialised = false; // the orbit camera starts afresh when it takes over again
+    const fov = vehicleHeading !== null ? 84 : 70; // wider from a cockpit, to see past the dashboard and pillars
+    if (cam.near !== 0.1 || Math.abs(cam.fov - fov) > 0.05) {
+      cam.near = 0.1; // the windscreen pillars and dashboard are close
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
   }
 
   update(dt: number, input: Input, target: THREE.Vector3, vehicleHeading: number | null, speed: number, world: CollisionWorld) {
@@ -36,8 +81,8 @@ export class CameraRig {
 
     const driving = vehicleHeading !== null;
     if (driving && this.idle > 1.2 && Math.abs(speed) > 1.5) {
-      // settle behind the car (or in front of the bonnet when reversing)
-      const want = vehicleHeading! + Math.PI + (speed < -1.5 ? Math.PI : 0);
+      // settle behind the car, also when reversing: the view does not swing round
+      const want = vehicleHeading! + Math.PI;
       this.yaw += angleDiff(want, this.yaw) * (1 - Math.exp(-2.6 * dt));
       this.pitch = damp(this.pitch, 0.24, 1.5, dt);
     }
@@ -84,6 +129,7 @@ export class CameraRig {
   snap(target: THREE.Vector3, yaw: number) {
     this.yaw = yaw;
     this.initialised = false;
+    this.heading = null;
     this.focus.copy(target);
   }
 }

@@ -14,9 +14,7 @@ export class Player {
   readonly vel = new THREE.Vector3();
   heading = 0;
   onGround = true;
-  health = 100;
   vehicle: Vehicle | null = null;
-  dead = false;
   inHeli = false; // position is driven by the helicopter while true
   stepTimer = 0;
   onStep: () => void = () => {};
@@ -26,7 +24,7 @@ export class Player {
     return this.char.group;
   }
 
-  update(dt: number, input: Input, camFwd: { x: number; z: number }, city: City, frozen: boolean) {
+  update(dt: number, input: Input, camFwd: { x: number; z: number }, city: City) {
     if (this.inHeli) return;
     if (this.vehicle) {
       this.pos.copy(this.vehicle.pos);
@@ -34,7 +32,7 @@ export class Player {
       return;
     }
     let mx = 0, mz = 0;
-    if (!frozen && !this.dead) {
+    {
       const f = input.axis('KeyS', 'KeyW'), s = input.axis('KeyA', 'KeyD');
       // camera-relative: right = (-fz, fx) rotated so D moves screen-right
       mx = camFwd.x * f - camFwd.z * s;
@@ -49,7 +47,7 @@ export class Player {
     this.vel.x += (mx * top - this.vel.x) * k;
     this.vel.z += (mz * top - this.vel.z) * k;
 
-    if (!frozen && !this.dead && this.onGround && input.wasPressed('Space')) {
+    if (this.onGround && input.wasPressed('Space')) {
       this.vel.y = JUMP;
       this.onGround = false;
       this.onJump();
@@ -68,7 +66,7 @@ export class Player {
     this.pos.x = clamp(this.pos.x, -BOUND.x, BOUND.x);
     this.pos.z = clamp(this.pos.z, -BOUND.z, BOUND.z);
 
-    const ground = city.floorHeight(this.pos.x, this.pos.z, this.pos.y);
+    const ground = city.roadHeight(this.pos.x, this.pos.z, this.pos.y);
     if (this.pos.y <= ground) {
       this.pos.y = ground;
       this.vel.y = 0;

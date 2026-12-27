@@ -18,11 +18,8 @@ export class Helicopter {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   heading = 0;
-  health = 100;
   spin = 0; // rotor speed 0..1
   piloted = false;
-  destroyed = false;
-  respawnT = 0;
   impact = 0;
   private rotor: THREE.Mesh;
   private tailRotor: THREE.Mesh;
@@ -31,7 +28,7 @@ export class Helicopter {
   readonly radius = 2.1;
   readonly title = 'UH-60J';
   readonly help = '🚁 <b>Space</b> 上昇 / <b>Shift</b> 下降 / <b>W A S D</b> 飛行。着陸して <b>E</b> で降りる。';
-  readonly music = false;
+  readonly airliner = false;
   readonly camDist = 0;
   readonly camLift = 0;
   readonly exitSide = 2.4;
@@ -58,10 +55,8 @@ export class Helicopter {
     this.pos.set(this.home.x, this.city.groundHeight(this.home.x, this.home.z), this.home.z);
     this.vel.set(0, 0, 0);
     this.heading = this.home.heading;
-    this.health = 100;
     this.spin = 0;
     this.piloted = false;
-    this.destroyed = false;
     this.group.visible = true;
     this.sync();
   }
@@ -82,8 +77,7 @@ export class Helicopter {
 
   update(dt: number, input: Input | null, city: City) {
     this.impact = 0;
-    if (this.destroyed) return;
-    const flying = this.piloted && this.health > 0 && input;
+    const flying = this.piloted && input;
     this.spin = damp(this.spin, flying ? 1 : 0, flying ? 1.1 : 0.5, dt);
     const lift = flying && this.spin > 0.8;
     const onGround = this.altitude(city) < 0.05;
@@ -138,7 +132,6 @@ export class Helicopter {
       this.vel.x *= k;
       this.vel.z *= k;
     }
-    if (this.impact > 4) this.health = Math.max(0, this.health - (this.impact - 4) * 2.5);
 
     const vf = this.vel.x * Math.sin(this.heading) + this.vel.z * Math.cos(this.heading);
     this.pitch = damp(this.pitch, clamp(vf * 0.011, -0.2, 0.35), 3, dt);

@@ -710,7 +710,6 @@ export interface CarDef {
 export interface CarAssets {
   geometry: THREE.BufferGeometry;
   materials: THREE.Material[];
-  wreck: THREE.Material[];
   rig: Rig;
   sphere: THREE.Sphere;
 }
@@ -730,7 +729,6 @@ interface Skin {
   map: THREE.CanvasTexture;
   crmMap: THREE.CanvasTexture;
   shell: THREE.MeshPhysicalMaterial;
-  wreck: THREE.MeshStandardMaterial;
 }
 const skins = new Map<string, Skin>();
 const built = new Map<string, { def: CarDef; color: number; assets: CarAssets }>();
@@ -766,7 +764,6 @@ function skinOf(def: CarDef): Skin {
   s = {
     def, atlas: new Atlas(def.extent), color, crm, map, crmMap,
     shell: shellMaterial(map, crmMap),
-    wreck: new THREE.MeshStandardMaterial({ vertexColors: true, map, color: 0x2b2826, roughness: 1, metalness: 0, alphaTest: 0.3 }),
   };
   drawSkin(s);
   tune(s);
@@ -796,7 +793,7 @@ export function carAssets(def: CarDef, variant: string, color: number): CarAsset
   let e = built.get(key);
   if (!e) {
     const s = skinOf(def), geometry = geometryOf(def, color, s.atlas);
-    e = { def, color, assets: { geometry, materials: [s.shell, glassMaterial], wreck: [s.wreck, hidden], rig: def.rig, sphere: geometry.boundingSphere!.clone() } };
+    e = { def, color, assets: { geometry, materials: [s.shell, glassMaterial], rig: def.rig, sphere: geometry.boundingSphere!.clone() } };
     built.set(key, e);
   }
   return e.assets;

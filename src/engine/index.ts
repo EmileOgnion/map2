@@ -1,4 +1,4 @@
-// Custom Zero-Dependency Dual-Backend (WebGPU + WebGL2) Game Engine for Osaka City
+// Custom Zero-Dependency Dual-Backend (WebGPU + WebGL2) Game Engine for CITY MAP
 export * from './math';
 export * from './geometry';
 export * from './materials';

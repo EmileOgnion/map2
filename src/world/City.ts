@@ -1,28 +1,13 @@
+import { buildDecks, deckY } from './decks';
+import { CELL_NAME } from './cells';
 import * as THREE from '../engine';
+import { mergeGeometries } from '../engine';
 import { BOUND, mulberry32 } from '../config';
 import { CollisionWorld } from './Collision';
 import { WorldData, Edge, terrainHeight } from './WorldData';
-import { mergeBoxes, vertexColorMaterial, BoxPart } from '../core/geo';
 import { Stores } from './Stores';
-import { Footbridge } from './Footbridge';
-import { Railway } from './Railway';
-
-/** Named places (local metres: x east, z south) used for district names, missions and spawn points. */
-export const PLACES = {
-  tsutenkaku: { x: -287, z: -305, name: '新世界・通天閣' },
-  ebisucho: { x: -300, z: -545, name: '恵美須町' },
-  shinImamiya: { x: -660, z: -5, name: '新今宮' },
-  dobutsuenMae: { x: -458, z: 84, name: '動物園前' },
-  zoo: { x: -92, z: -150, name: '天王寺動物園' },
-  tenshiba: { x: 137, z: 72, name: 'てんしば・天王寺公園' },
-  isshinji: { x: 100, z: -128, name: '一心寺・茶臼山' },
-  tennojiSta: { x: 412, z: 260, name: '天王寺駅前' },
-  harukas: { x: 426, z: 433, name: 'あべのハルカス' },
-  abeno: { x: 300, z: 620, name: '阿倍野' },
-  shitennoji: { x: 620, z: -470, name: '四天王寺' },
-  teradacho: { x: 690, z: 180, name: '寺田町方面' },
-  yuhigaoka: { x: 480, z: -610, name: '夕陽丘' },
-};
+import { Railway, layLines } from './Railway';
+import { LANE, SHOULDER } from './lanes';
 
 /** Accumulates triangles into one BufferGeometry (one draw call per material). */
 class GeoBuilder {
@@ -144,14 +129,15 @@ export interface RoadHit {
   dist: number;
 }
 
-/** The Tsutenkaku / Tennoji map: terrain, aerial photo, real roads and building footprints, landmarks. */
+/** One map: terrain, aerial photo, real roads and building footprints, landmarks. */
 export class City {
   readonly group = new THREE.Group();
   readonly collision = new CollisionWorld();
   private facadeMats: THREE.MeshStandardMaterial[] = [];
   stores!: Stores;
-  footbridge!: Footbridge;
   railway!: Railway;
+  /** Buildings lifted off the ground to let the railway through. */
+  readonly raised = new Set<WorldData['buildings'][number]>();
   private lampGlow!: THREE.MeshBasicMaterial;
   private lampBulb!: THREE.MeshStandardMaterial;
   private glows!: THREE.InstancedMesh;
@@ -165,14 +151,18 @@ export class City {
   buildingCount = 0;
 
   constructor(readonly data: WorldData) {
-    BOUND.x = data.hx - 8;
-    BOUND.z = data.hz - 8;
+    // right up to the edge, so that little ground is skipped on going over to the next map
+    BOUND.x = data.hx - 1;
+    BOUND.z = data.hz - 1;
     this.aiEdges = data.edges.filter((e) => e.ai && e.len > 12);
     const rng = mulberry32(20261110);
     const col = new THREE.Color();
     const white = new THREE.Color(1, 1, 1);
     const H = (x: number, z: number) => terrainHeight(data, x, z);
     const { hx, hz } = data;
+    // the ground as surveyed, for what should not follow the expressway cuttings down
+    const surveyed = { ...data, dem: data.dem.slice() };
+    buildDecks(data, H);
 
     const photo = new THREE.Texture(data.ground);
     photo.colorSpace = THREE.SRGBColorSpace;
@@ -181,15 +171,16 @@ export class City {
     const U = (x: number) => (x + hx) / (2 * hx), V = (z: number) => 1 - (z + hz) / (2 * hz);
 
     // ---------- terrain draped with the aerial photo
+    // the mesh uses every survey cell: a coarser one rises through the road ribbons on slopes and in cuttings
+    let cutTerrain: (x: number, z: number, max: number) => void;
+    let terrainGeo: THREE.BufferGeometry;
     {
-      // every second survey cell is enough for the mesh; height queries still use the full grid
-      const step = 2, cell = data.cell * step;
-      const nx = Math.floor((data.nx - 1) / step) + 1, nz = Math.floor((data.nz - 1) / step) + 1;
+      const cell = data.cell, nx = data.nx, nz = data.nz;
       const pos = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), uv1 = new Float32Array(nx * nz * 2);
       for (let j = 0; j < nz; j++)
         for (let i = 0; i < nx; i++) {
           const o = j * nx + i, x = -hx + i * cell, z = -hz + j * cell;
-          pos[o * 3] = x; pos[o * 3 + 1] = data.dem[j * step * data.nx + i * step] * 0.01; pos[o * 3 + 2] = z;
+          pos[o * 3] = x; pos[o * 3 + 1] = data.dem[o] * 0.01; pos[o * 3 + 2] = z;
           uv[o * 2] = U(x); uv[o * 2 + 1] = V(z);
           uv1[o * 2] = x / 5; uv1[o * 2 + 1] = z / 5;
         }
@@ -205,7 +196,18 @@ export class City {
       g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
       g.setIndex(new THREE.BufferAttribute(idx, 1));
-      g.computeVertexNormals();
+      terrainGeo = g;
+      // lower the triangle under (x, z) until the drawn ground there is no higher than `max`
+      cutTerrain = (x, z, max) => {
+        const u = (x + hx) / cell, v = (z + hz) / cell;
+        const i = Math.min(Math.max(Math.floor(u), 0), nx - 2), j = Math.min(Math.max(Math.floor(v), 0), nz - 2);
+        const fu = u - i, fv = v - j, a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+        const y = (o: number) => pos[o * 3 + 1];
+        const upper = fu + fv <= 1;
+        const h = upper ? y(a) + (y(b) - y(a)) * fu + (y(c) - y(a)) * fv : y(d) + (y(c) - y(d)) * (1 - fu) + (y(b) - y(d)) * (1 - fv);
+        if (h <= max) return;
+        for (const o of [upper ? a : d, b, c]) pos[o * 3 + 1] -= h - max;
+      };
       // fine tiling grain: the aerial photo is ~0.5 m per pixel, so close-up ground needs its own detail
       const grain = canvasTexture(256, (ctx, s) => {
         ctx.fillStyle = '#808080';
@@ -232,7 +234,9 @@ export class City {
       for (let q = 0; q < fp.count; q++) {
         const x = fp.getX(q), z = fp.getZ(q);
         const insideMap = Math.abs(x) < hx - 1 && Math.abs(z) < hz - 1;
-        fp.setY(q, H(x, z) - (insideMap ? 3 : 0.4));
+        // inside the map the coarse (64 m) skirt would rise through roads and valleys, so sink it out of sight; its grid
+        // lines fall on the map border, which leaves the outside triangles to start right there
+        fp.setY(q, insideMap ? -300 : H(x, z) - 0.4);
       }
       fg.computeVertexNormals();
       this.group.add(new THREE.Mesh(fg, new THREE.MeshStandardMaterial({ map: far, roughness: 1 })));
@@ -258,16 +262,38 @@ export class City {
     };
     const mats = [
       roadMat(asphalt((ctx, s) => { ctx.fillStyle = line; ctx.fillRect(6, 0, 4, s); ctx.fillRect(s - 10, 0, 4, s); ctx.fillRect(s / 2 - 2, 0, 4, s * 0.5); }), -4), // two-way
-      roadMat(asphalt((ctx, s) => { ctx.fillStyle = line; ctx.fillRect(6, 0, 4, s); ctx.fillRect(s - 10, 0, 4, s); ctx.fillRect(s / 3 - 2, 0, 3, s * 0.45); ctx.fillRect((s * 2) / 3 - 2, 0, 3, s * 0.45); }), -4), // one-way, lanes
+      roadMat(asphalt((ctx, s) => { ctx.fillStyle = line; ctx.fillRect(6, 0, 4, s); ctx.fillRect(s - 10, 0, 4, s); ctx.fillRect(s / 2 - 2, 0, 3, s * 0.45); }), -4), // one-way, two lanes
       roadMat(asphalt(() => {}), -3), // residential / service
       roadMat(asphalt((ctx, s) => { ctx.strokeStyle = 'rgba(90,80,70,0.5)'; for (let k = 0; k <= 8; k++) { ctx.strokeRect(k * 32, 0, 32, s); ctx.strokeRect(0, k * 32, s, 32); } }, '#b9aa98'), -2), // pedestrian street
       roadMat(asphalt(() => {}, '#a89f8f'), -1), // footpath
       roadMat(asphalt(() => {}), -5), // junction caps
     ];
+    // roads with a set number of lanes get markings to match, one material per combination
+    const laned = new Map<string, number>(); // -> index in mats
+    const lanedMat = (e: Edge) => {
+      const key = `${e.lanes},${e.oneway}`;
+      let k = laned.get(key);
+      if (k === undefined) {
+        const count = e.oneway ? e.lanes : e.lanes * 2, width = e.w;
+        k = mats.push(roadMat(asphalt((ctx, s) => {
+          const px = s / width; // the texture spans the road
+          ctx.fillStyle = line;
+          for (let i = 0; i <= count; i++) {
+            const x = (SHOULDER + i * LANE) * px, edge = i === 0 || i === count, centre = !e.oneway && i === e.lanes;
+            const w = Math.max(1.5, (centre ? 0.2 : 0.14) * px);
+            ctx.fillStyle = centre && e.lanes > 1 ? '#e8c33c' : line;
+            ctx.fillRect(x - w / 2, 0, w, edge || (centre && e.lanes > 1) ? s : s * 0.5);
+          }
+        }), -4)) - 1;
+        laned.set(key, k);
+        rb.push(new GeoBuilder());
+      }
+      return k;
+    };
     const rb = mats.map(() => new GeoBuilder());
     const tmp: number[] = [];
     for (const e of data.edges) {
-      const b = rb[e.k >= 6 ? 4 : e.k === 5 ? 3 : e.k >= 3 ? 2 : e.oneway ? (e.w >= 9 ? 1 : 2) : 0];
+      const b = rb[e.lanes ? lanedMat(e) : e.k >= 6 ? 4 : e.k === 5 ? 3 : e.k >= 3 ? 2 : e.oneway ? (e.w >= 6 ? 1 : 2) : 0];
       // resample so the ribbon follows the terrain
       tmp.length = 0;
       const p = e.pts;
@@ -278,6 +304,7 @@ export class City {
       tmp.push(p[p.length - 2], p[p.length - 1]);
       const m = tmp.length / 2, half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012; // roadHeight() mirrors this
       let run = 0, prevL = -1, prevR = -1;
+      let lastL = [0, 0, 0], lastR = [0, 0, 0];
       for (let i = 0; i < m; i++) {
         const i0 = Math.max(0, i - 1), i1 = Math.min(m - 1, i + 1);
         let dx = tmp[i1 * 2] - tmp[i0 * 2], dz = tmp[i1 * 2 + 1] - tmp[i0 * 2 + 1];
@@ -286,10 +313,28 @@ export class City {
         if (i > 0) run += Math.hypot(tmp[i * 2] - tmp[i * 2 - 2], tmp[i * 2 + 1] - tmp[i * 2 - 1]);
         const x = tmp[i * 2], z = tmp[i * 2 + 1];
         const lx = x + dz * half, lz = z - dx * half, rx = x - dz * half, rz = z + dx * half;
-        const L = b.vert(lx, H(lx, lz) + lift, lz, 0, 1, 0, 0, run / 10, white);
-        const R = b.vert(rx, H(rx, rz) + lift, rz, 0, 1, 0, 1, run / 10, white);
+        // on the ground each kerb follows the terrain; a deck is level across
+        const deck = e.deck ? deckY(e.deck, run) : null;
+        const ly = (deck ?? H(lx, lz)) + lift, ry = (deck ?? H(rx, rz)) + lift;
+        const L = b.vert(lx, ly, lz, 0, 1, 0, 0, run / 10, white);
+        const R = b.vert(rx, ry, rz, 0, 1, 0, 1, run / 10, white);
         if (i > 0) b.quad(prevL, prevR, R, L);
         prevL = L; prevR = R;
+        // keep the ground under this stretch of road below its surface
+        const curL = [lx, ly, lz], curR = [rx, ry, rz];
+        // a raised deck needs no cutting below it
+        if (i > 0 && (deck === null || deck - H(x, z) < 1)) {
+          const along = 4, across = Math.max(2, Math.ceil(e.w / 2));
+          for (let s = 0; s <= along; s++)
+            for (let t = 0; t <= across; t++) {
+              const at = (k: number) => {
+                const l0 = lastL[k] + (curL[k] - lastL[k]) * (s / along), r0 = lastR[k] + (curR[k] - lastR[k]) * (s / along);
+                return l0 + (r0 - l0) * (t / across);
+              };
+              cutTerrain!(at(0), at(2), at(1) - 0.05);
+            }
+        }
+        lastL = curL; lastR = curR;
       }
       // spatial hash of segments for nearest-road queries
       for (let i = 0; i < p.length - 2; i += 2) {
@@ -303,22 +348,26 @@ export class City {
         }
       }
     }
+    terrainGeo!.computeVertexNormals(); // after the road cuttings
     // junction caps hide overlapping lane paint
     for (let n = 0; n < data.adj.length; n++) {
       const es = data.adj[n].map((id) => data.edges[id]).filter((e) => e.car);
       if (es.length < 3) continue;
       const r = Math.max(...es.map((e) => e.w)) * 0.56, x = data.nodes[n * 2], z = data.nodes[n * 2 + 1];
-      const b = rb[5], c = b.vert(x, H(x, z) + 0.16, z, 0, 1, 0, 0.5, 0.5, white);
+      const up = data.adj[n].map((id) => data.edges[id]).find((e) => e.deck);
+      const deck = up ? deckY(up.deck!, up.a === n ? 0 : up.len) : null;
+      const b = rb[5], c = b.vert(x, (deck ?? H(x, z)) + 0.16, z, 0, 1, 0, 0.5, 0.5, white);
       let prev = -1, first = -1;
       for (let k = 0; k < 14; k++) {
         const a = (k / 14) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-        const v = b.vert(px, H(px, pz) + 0.16, pz, 0, 1, 0, 0.5 + Math.cos(a) * 0.4, 0.5 + Math.sin(a) * 0.4, white);
+        const v = b.vert(px, (deck ?? H(px, pz)) + 0.16, pz, 0, 1, 0, 0.5 + Math.cos(a) * 0.4, 0.5 + Math.sin(a) * 0.4, white);
         if (prev >= 0) b.idx.push(c, v, prev);
         else first = v;
         prev = v;
       }
       b.idx.push(c, first, prev);
     }
+    this.buildDeckSides();
     rb.forEach((b, k) => {
       if (!b.idx.length) return;
       const mesh = new THREE.Mesh(b.build(), mats[k]);
@@ -369,7 +418,77 @@ export class City {
       cx /= pts.length / 2; cz /= pts.length / 2;
       return Float32Array.from(pts, (v, i) => (i % 2 ? cz + (v - cz) * s : cx + (v - cx) * s));
     };
-    const T = PLACES.tsutenkaku;
+    // ---- buildings the railway passes through stand clear of it, so trains run underneath
+    const lines = layLines(data, (x, z) => terrainHeight(surveyed, x, z));
+    const track = new Map<string, { x: number; y: number; z: number }[]>(); // points across the track, in 20 m squares
+    for (const l of lines) {
+      const at = new THREE.Vector3(), to = new THREE.Vector3();
+      for (let s = 0; s < l.length; s += 1) {
+        l.at(s, at);
+        l.at(s + 1, to);
+        const d = Math.hypot(to.x - at.x, to.z - at.z) || 1;
+        for (const off of [-1.8, 0, 1.8]) {
+          const x = at.x + ((to.z - at.z) / d) * off, z = at.z - ((to.x - at.x) / d) * off;
+          const k = `${Math.floor(x / 20)},${Math.floor(z / 20)}`;
+          if (!track.has(k)) track.set(k, []);
+          track.get(k)!.push({ x, y: at.y, z });
+        }
+      }
+    }
+    const trackIn = (x0: number, z0: number, x1: number, z1: number) => {
+      const out: { x: number; y: number; z: number }[] = [];
+      for (let i = Math.floor(x0 / 20); i <= Math.floor(x1 / 20); i++)
+        for (let j = Math.floor(z0 / 20); j <= Math.floor(z1 / 20); j++) for (const q of track.get(`${i},${j}`) ?? []) out.push(q);
+      return out;
+    };
+    const CLEAR = 5.5; // rail head to the underside: a train is about 4 m tall
+    const under = new GeoBuilder(), posts: THREE.BufferGeometry[] = [];
+    /** Height of the underside if the track runs through this footprint, else null. */
+    const clearance = (p: Float32Array) => {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (let i = 0; i < p.length; i += 2) {
+        x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
+        z0 = Math.min(z0, p[i + 1]); z1 = Math.max(z1, p[i + 1]);
+      }
+      let high = -Infinity, hits = 0;
+      for (const q of trackIn(x0, z0, x1, z1)) {
+        let c = false;
+        for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
+          if (p[i + 1] > q.z !== p[j + 1] > q.z && q.x < ((p[j] - p[i]) * (q.z - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
+        if (!c) continue;
+        hits++;
+        high = Math.max(high, q.y);
+      }
+      return hits >= 3 ? high + CLEAR : null;
+    };
+    /** The ceiling over the track, and columns round the edge wherever they miss both rails and roads. */
+    const openUnder = (p: Float32Array, y: number) => {
+      const n = p.length / 2;
+      const contour: THREE.Vector2[] = [];
+      for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(p[i * 2], p[i * 2 + 1]));
+      const start = under.pos.length / 3;
+      for (let i = 0; i < n; i++) under.vert(p[i * 2], y, p[i * 2 + 1], 0, -1, 0, 0, 0, white);
+      for (const f of THREE.ShapeUtils.triangulateShape(contour, [])) under.idx.push(start + f[0], start + f[1], start + f[2]);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, ax = p[i * 2], az = p[i * 2 + 1], ex = p[j * 2] - ax, ez = p[j * 2 + 1] - az;
+        const len = Math.hypot(ex, ez);
+        if (len < 0.05) continue;
+        for (let k = 0, steps = Math.ceil(len / 9); k < steps; k++) {
+          // just inside the wall line
+          const x = ax + (ex * k) / steps - (ez / len) * 0.35, z = az + (ez * k) / steps + (ex / len) * 0.35;
+          if (trackIn(x - 2, z - 2, x + 2, z + 2).some((q) => (q.x - x) ** 2 + (q.z - z) ** 2 < 1.6 * 1.6)) continue;
+          const road = this.nearestRoad(x, z, (e) => e.car, 24);
+          if (road && road.dist < road.edge.w / 2 + 0.6) continue;
+          const g = H(x, z) - 0.3;
+          if (y - g < 0.5) continue;
+          const post = new THREE.BoxGeometry(0.6, y - g, 0.6).toNonIndexed();
+          post.translate(x, (g + y) / 2, z);
+          posts.push(post);
+          this.collision.add({ x0: x - 0.3, z0: z - 0.3, x1: x + 0.3, z1: z + 0.3, top: y });
+        }
+      }
+    };
+
     for (const bd of data.buildings) {
       const p = bd.pts;
       let lo = Infinity, hi = -Infinity, cx = 0, cz = 0;
@@ -379,7 +498,6 @@ export class City {
         cx += p[i]; cz += p[i + 1];
       }
       cx /= p.length / 2; cz /= p.length / 2;
-      if (Math.hypot(cx - T.x, cz - T.z) < 26) continue; // replaced by the tower model below
       this.buildingCount++;
       const base = lo - 0.6;
       if (bd.h > 200) {
@@ -394,11 +512,27 @@ export class City {
         }
         continue;
       }
-      const top = hi + bd.h;
+      const lift = clearance(p);
+      const top = lift === null ? hi + bd.h : Math.max(hi + bd.h, lift + 3.2);
       const style = bd.h < 9.5 ? 0 : bd.h < 26 ? (rng() < 0.6 ? 1 : 2) : bd.h < 70 ? (rng() < 0.5 ? 2 : 3) : 3;
       const tints = TINT[style];
-      extrude(p, base, top, style, tints[Math.floor(rng() * tints.length)]);
-      this.collision.addPoly(p, top);
+      extrude(p, lift ?? base, top, style, tints[Math.floor(rng() * tints.length)]);
+      this.collision.addPoly(p, top, lift ?? -Infinity);
+      if (lift !== null) {
+        this.raised.add(bd);
+        openUnder(p, lift);
+      }
+    }
+    if (this.raised.size) {
+      const concrete = new THREE.MeshStandardMaterial({ color: 0x8f8b84, roughness: 0.95, side: THREE.DoubleSide });
+      const ceiling = new THREE.Mesh(under.build(), concrete);
+      ceiling.receiveShadow = true;
+      this.group.add(ceiling);
+      if (posts.length) {
+        const mesh = new THREE.Mesh(mergeGeometries(posts), concrete);
+        mesh.castShadow = mesh.receiveShadow = true;
+        this.group.add(mesh);
+      }
     }
     styles.forEach((s, k) => {
       const m = new THREE.MeshStandardMaterial({
@@ -414,12 +548,9 @@ export class City {
     roofMesh.receiveShadow = true;
     this.group.add(roofMesh);
 
-    this.buildTsutenkaku(H(T.x, T.z));
     this.stores = new Stores(data, this);
     this.group.add(this.stores.group);
-    this.footbridge = new Footbridge(this);
-    this.group.add(this.footbridge.group);
-    this.railway = new Railway(data, this);
+    this.railway = new Railway(lines, this);
     this.group.add(this.railway.group);
 
     // ---------- trees: mapped ones plus a scatter inside parks and temple grounds
@@ -461,6 +592,7 @@ export class City {
     // ---------- street lamps along the main roads
     const lampSpots: { x: number; z: number; gx: number; gz: number; rot: number }[] = [];
     for (const e of this.aiEdges) {
+      if (e.bridge) continue; // no lamp posts hanging under the decks
       const p = e.pts;
       let carry = 14 + rng() * 10, side = rng() < 0.5 ? 1 : -1;
       for (let i = 0; i < p.length - 2; i += 2) {
@@ -508,35 +640,89 @@ export class City {
     for (const m of [trunks, leaves, poles, bulbs, this.glows]) m.frustumCulled = false;
   }
 
-  /** Lattice observation tower standing over the Shinsekai crossroads; traffic passes between its legs. */
-  private buildTsutenkaku(ground: number) {
-    const { x, z } = PLACES.tsutenkaku;
-    const steel = 0x8f979f, deck = 0xe9e6e0, glass = 0x1c2630;
-    const parts: BoxPart[] = [];
-    for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) {
-        parts.push({ size: [2.6, 30, 2.6], pos: [sx * 8.6, 14, sz * 8.6], color: steel, rot: [sz * -0.13, 0, sx * 0.13] });
-        this.collision.add({ x0: x + sx * 9.6 - 1.7, z0: z + sz * 9.6 - 1.7, x1: x + sx * 9.6 + 1.7, z1: z + sz * 9.6 + 1.7, top: ground + 28 });
+  /** Slab and side walls of the elevated roads; the walls also stop cars and people from dropping off. */
+  private buildDeckSides() {
+    const b = new GeoBuilder(), white = new THREE.Color(1, 1, 1);
+    type P = [number, number, number];
+    // a flat quad seen from the side `n` points to
+    const face = (p: P, q: P, r: P, t: P, n: P) => {
+      const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+      const front = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] > 0;
+      const i = (front ? [p, q, r, t] : [t, r, q, p]).map((v) => b.vert(v[0], v[1], v[2], n[0], n[1], n[2], 0, 0, white));
+      b.quad(i[0], i[1], i[2], i[3]);
+    };
+    const WALL = 1, THICK = 0.25; // wall height above the road and its width
+    for (const e of this.data.edges) {
+      if (!e.deck) continue;
+      const slab = e.car ? 0.9 : 0.35, half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012, p = e.pts;
+      // samples along the edge, each with its way outwards: mitred at bends so that neighbouring pieces meet
+      const at: { x: number; z: number; s: number; ox: number; oz: number }[] = [];
+      let run = 0, last: [number, number] | null = null;
+      for (let i = 0; i < p.length - 2; i += 2) {
+        const sx = p[i + 2] - p[i], sz = p[i + 3] - p[i + 1], len = Math.hypot(sx, sz);
+        if (len < 0.01) continue;
+        const ox = sz / len, oz = -sx / len, n = Math.ceil(len / 4);
+        if (last) {
+          const k = at[at.length - 1], d = Math.max(0.4, 1 + last[0] * ox + last[1] * oz);
+          k.ox = (last[0] + ox) / d;
+          k.oz = (last[1] + oz) / d;
+        } else at.push({ x: p[i], z: p[i + 1], s: 0, ox, oz });
+        for (let k = 1; k <= n; k++) at.push({ x: p[i] + (sx * k) / n, z: p[i + 1] + (sz * k) / n, s: run + (len * k) / n, ox, oz });
+        last = [ox, oz];
+        run += len;
       }
-    for (const y of [9, 18]) {
-      parts.push({ size: [19, 0.7, 0.7], pos: [0, y, 8.2], color: steel }, { size: [19, 0.7, 0.7], pos: [0, y, -8.2], color: steel });
-      parts.push({ size: [0.7, 0.7, 19], pos: [8.2, y, 0], color: steel }, { size: [0.7, 0.7, 19], pos: [-8.2, y, 0], color: steel });
+      for (let k = 0; k < at.length - 1; k++) {
+        const u = at[k], v = at[k + 1];
+        const y0 = deckY(e.deck, u.s) + lift, y1 = deckY(e.deck, v.s) + lift;
+        const point = (q: typeof u, y: number, o: number): P => [q.x + q.ox * o, y, q.z + q.oz * o];
+        // underside
+        face(point(u, y0 - slab, -half), point(u, y0 - slab, half), point(v, y1 - slab, half), point(v, y1 - slab, -half), [0, -1, 0]);
+        for (const side of [1, -1]) {
+          const len = Math.hypot(v.x - u.x, v.z - u.z) || 1, ox = ((v.z - u.z) / len) * side, oz = (-(v.x - u.x) / len) * side;
+          const inner = half * side, outer = (half + THICK) * side;
+          const mx = (u.x + v.x) / 2 + ox * (half + THICK), mz = (u.z + v.z) / 2 + oz * (half + THICK), my = (y0 + y1) / 2;
+          // no wall where another road joins at this height, nor at the foot of a ramp
+          const open = this.roadCovers(mx, mz, my, e.id) || my - terrainHeight(this.data, mx, mz) < 0.5;
+          const top0 = y0 + (open ? 0 : WALL), top1 = y1 + (open ? 0 : WALL);
+          face(point(u, y0 - slab, outer), point(v, y1 - slab, outer), point(v, top1, outer), point(u, top0, outer), [ox, 0, oz]);
+          face(point(u, top0, inner), point(v, top1, inner), point(v, top1, outer), point(u, top0, outer), [0, 1, 0]);
+          if (open) continue;
+          face(point(u, y0 - 0.1, inner), point(v, y1 - 0.1, inner), point(v, top1, inner), point(u, top0, inner), [-ox, 0, -oz]);
+          const ring = [point(u, 0, inner), point(v, 0, inner), point(v, 0, outer), point(u, 0, outer)].flatMap((q) => [q[0], q[2]]);
+          // the collision world wants the outline wound one way
+          let area = 0;
+          for (let q = 0, j = 6; q < 8; j = q, q += 2) area += ring[j] * ring[q + 1] - ring[q] * ring[j + 1];
+          if (area < 0) ring.splice(0, 8, ring[6], ring[7], ring[4], ring[5], ring[2], ring[3], ring[0], ring[1]);
+          this.collision.addPoly(ring, Math.max(y0, y1) + WALL, Math.min(y0, y1) - 0.4);
+        }
+      }
     }
-    parts.push({ size: [17, 3.4, 17], pos: [0, 29.5, 0], color: deck }, { size: [17.2, 1.4, 17.2], pos: [0, 30, 0], color: glass });
-    // shaft with neon edges
-    parts.push({ size: [9, 50, 9], pos: [0, 56, 0], color: steel });
-    for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) parts.push({ size: [0.5, 50, 0.5], pos: [sx * 4.6, 56, sz * 4.6], color: sx * sz > 0 ? 0x3fd0ff : 0xff5fb0, glow: 2.2 });
-    for (let y = 36; y < 80; y += 6) parts.push({ size: [9.3, 0.5, 9.3], pos: [0, y, 0], color: 0x6f777f });
-    // observation decks, crown and mast
-    parts.push({ size: [14, 4, 14], pos: [0, 83, 0], color: deck }, { size: [14.2, 1.6, 14.2], pos: [0, 83.4, 0], color: glass });
-    parts.push({ size: [16.5, 5.5, 16.5], pos: [0, 88, 0], color: deck }, { size: [16.7, 2.2, 16.7], pos: [0, 88.6, 0], color: glass });
-    parts.push({ size: [16.9, 0.5, 16.9], pos: [0, 91, 0], color: 0xffd23c, glow: 2 });
-    parts.push({ size: [10, 3.5, 10], pos: [0, 93, 0], color: deck }, { size: [3, 5, 3], pos: [0, 97, 0], color: steel }, { size: [0.8, 9, 0.8], pos: [0, 103.5, 0], color: 0xd33a2c });
-    const tower = new THREE.Mesh(mergeBoxes(parts), vertexColorMaterial);
-    tower.position.set(x, ground, z);
-    tower.castShadow = true;
-    this.group.add(tower);
+    if (!b.idx.length) return;
+    const mesh = new THREE.Mesh(b.build(), new THREE.MeshStandardMaterial({ color: 0xa9abad, roughness: 0.95 }));
+    mesh.castShadow = mesh.receiveShadow = true;
+    this.group.add(mesh);
+  }
+
+  /** Whether some road other than `skip` has its surface at (x, z) close to height `y`. */
+  private roadCovers(x: number, z: number, y: number, skip: number) {
+    const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
+    for (let i = cx - 1; i <= cx + 1; i++)
+      for (let j = cz - 1; j <= cz + 1; j++)
+        for (const code of this.segHash.get((i + 512) * 1024 + (j + 512)) ?? []) {
+          const id = Math.floor(code / 4096), e = this.data.edges[id], s = (code % 4096) * 2, p = e.pts;
+          if (id === skip) continue;
+          const ex = p[s + 2] - p[s], ez = p[s + 3] - p[s + 1], len2 = ex * ex + ez * ez || 1;
+          const t = Math.max(0, Math.min(1, ((x - p[s]) * ex + (z - p[s + 1]) * ez) / len2));
+          if (Math.hypot(x - p[s] - ex * t, z - p[s + 1] - ez * t) > e.w / 2) continue;
+          let h = terrainHeight(this.data, x, z);
+          if (e.deck) {
+            let along = Math.sqrt(len2) * t;
+            for (let k = 0; k < s; k += 2) along += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
+            h = deckY(e.deck, along);
+          }
+          if (Math.abs(h - y) < 1.5) return true;
+        }
+    return false;
   }
 
   // ------------------------------------------------------------------ queries
@@ -587,7 +773,6 @@ export class City {
   setNight(n: number) {
     for (const m of this.facadeMats) m.emissiveIntensity = n * 0.9;
     this.stores.setNight(n);
-    this.footbridge.setNight(n);
     this.lampBulb.emissiveIntensity = n * 2.5;
     this.lampGlow.opacity = n * 0.8;
     this.glows.visible = n > 0.02;
@@ -600,8 +785,12 @@ export class City {
    * Height of what a wheel rolls on: the drawn road surface where there is one, else the terrain.
    * Road ribbons lie a little above the terrain and span it flat from kerb to kerb, so the terrain alone would sink the tyres.
    */
-  roadHeight(x: number, z: number) {
-    let top = terrainHeight(this.data, x, z);
+  roadHeight(x: number, z: number, from = -Infinity) {
+    const ground = terrainHeight(this.data, x, z);
+    let top = ground;
+    // a deck counts only when it can be stepped onto: from the height `from`, or from the ground at its ramps
+    const reach = Math.max(from, ground) + 1.2;
+    let deck = -Infinity, off = Infinity; // the deck stood on, and how far from its centre line
     const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
     for (let i = cx - 1; i <= cx + 1; i++)
       for (let j = cz - 1; j <= cz + 1; j++) {
@@ -613,6 +802,19 @@ export class City {
           const t = Math.max(0, Math.min(1, ((x - p[s]) * ex + (z - p[s + 1]) * ez) / len2));
           const qx = p[s] + ex * t, qz = p[s + 1] + ez * t, ox = x - qx, oz = z - qz;
           if (ox * ox + oz * oz > half * half) continue;
+          if (e.deck) {
+            let along = Math.sqrt(len2) * t;
+            for (let k = 0; k < s; k += 2) along += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
+            const h = deckY(e.deck, along) + 0.07 + (6 - e.k) * 0.012;
+            // where pieces of one road meet on a slope each reaches a little past its end: the nearest one counts,
+            // and only a clearly higher one (another level) overrules it
+            const d = ox * ox + oz * oz;
+            if (h <= reach && (h > deck + 2.5 || (h > deck - 2.5 && d < off))) {
+              deck = h;
+              off = d;
+            }
+            continue;
+          }
           // same construction as the ribbon mesh: both kerbs at terrain height plus the class's lift, straight across
           const len = Math.sqrt(len2), dx = ex / len, dz = ez / len;
           const hl = terrainHeight(this.data, qx + dz * half, qz - dx * half), hr = terrainHeight(this.data, qx - dz * half, qz + dx * half);
@@ -620,20 +822,12 @@ export class City {
           top = Math.max(top, hr + (hl - hr) * f + 0.07 + (6 - e.k) * 0.012);
         }
       }
-    return top;
-  }
-  /** What someone on foot at height `y` stands on: the road or terrain, or a footbridge deck or stair within a step of their feet. */
-  floorHeight(x: number, z: number, y: number) {
-    return Math.max(this.roadHeight(x, z), this.footbridge.height(x, z, y));
+    return Math.max(top, deck);
   }
 
-  districtName(x: number, z: number) {
-    let best = '', bd = Infinity;
-    for (const p of Object.values(PLACES)) {
-      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-      if (d < bd) { bd = d; best = p.name; }
-    }
-    return best;
+  /** Shown under the minimap: the address the map is named after. */
+  districtName() {
+    return CELL_NAME;
   }
 
   /** Closest point on a road that passes `accept`, searching up to `maxDist` metres. */
@@ -666,7 +860,7 @@ export class City {
 
   /** A point on the carriageway near (x,z): used for mission targets and parked vehicles. */
   roadSpot(x: number, z: number) {
-    const h = this.nearestRoad(x, z, (e) => e.car && e.k <= 3) ?? this.nearestRoad(x, z, (e) => e.car, 2000)!;
+    const h = this.nearestRoad(x, z, (e) => e.car && !e.motorway && e.k <= 4) ?? this.nearestRoad(x, z, (e) => e.car && !e.motorway, 2000)!;
     return { x: h.x, z: h.z, heading: Math.atan2(h.dx, h.dz), hit: h };
   }
 
@@ -699,7 +893,9 @@ export class City {
     const key = e.id * 2 + (dir > 0 ? 0 : 1);
     let out = this.lanes.get(key);
     if (out) return out;
-    const p = e.pts, n = p.length / 2, off = e.oneway ? 0 : e.w / 4;
+    const p = e.pts, n = p.length / 2;
+    // with lanes set, traffic keeps to the kerb-side lane
+    const off = e.lanes ? (e.oneway ? (e.lanes - 1) / 2 : e.lanes - 0.5) * LANE : e.oneway && (e.k >= 3 || e.w < 6) ? 0 : e.w / 4; // a wide one-way has two lanes: the left one
     out = new Float32Array(p.length);
     for (let k = 0; k < n; k++) {
       const i = dir > 0 ? k : n - 1 - k;

@@ -29,7 +29,7 @@ export class TouchControls {
   private running = false;
   enabled = false;
 
-  constructor(private host: HTMLElement, private input: Input, actions: { weapon: () => void }) {
+  constructor(private host: HTMLElement, private input: Input) {
     this.root.className = 'touch hidden';
     const move = this.zone('t-move'), look = this.zone('t-look');
     this.base.className = 't-base hidden';
@@ -86,12 +86,9 @@ export class TouchControls {
     look.addEventListener('pointercancel', drop);
 
     // ---- buttons
-    this.button('t-fire', 'KeyF', { foot: '攻撃', car: '発砲' });
     this.button('t-a', 'Space', { foot: 'ジャンプ', car: 'ブレーキ', air: '▲ 上昇' });
     this.button('t-b', 'ShiftLeft', { air: '▼ 下降' });
     this.button('t-use', 'KeyE', { foot: '乗る', car: '降りる', air: '降りる' });
-    this.button('t-weapon', null, { foot: '武器' }, actions.weapon);
-    this.button('t-horn', 'KeyH', { car: '♪' });
     this.button('t-pause', 'Escape', { foot: 'Ⅱ', car: 'Ⅱ', air: 'Ⅱ' });
     host.append(this.root);
 
@@ -106,7 +103,7 @@ export class TouchControls {
     return z;
   }
 
-  private button(cls: string, code: string | null, label: Button['label'], tap?: () => void) {
+  private button(cls: string, code: string | null, label: Button['label']) {
     const el = document.createElement('button');
     el.className = 't-btn ' + cls;
     const hold = (down: boolean) => {
@@ -117,7 +114,6 @@ export class TouchControls {
       e.preventDefault();
       el.setPointerCapture(e.pointerId);
       hold(true);
-      tap?.();
     });
     el.addEventListener('pointerup', () => hold(false));
     el.addEventListener('pointercancel', () => hold(false));

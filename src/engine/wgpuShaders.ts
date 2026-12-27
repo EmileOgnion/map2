@@ -1,4 +1,4 @@
-// Hand-crafted WGSL shaders for the custom Osaka City WebGPU engine.
+// Hand-crafted WGSL shaders for the custom CITY MAP WebGPU engine.
 // Features:
 //  - GPU Compute frustum culling + drawIndexedIndirect / drawIndirect for InstancedMesh
 //  - Unified PBR (static / instanced / skinned) with hardware texture_depth_2d_array CSM

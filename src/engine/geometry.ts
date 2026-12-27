@@ -864,7 +864,7 @@ export class CatmullRomCurve3 {
   }
 }
 
-/** Robust ear-clipping 2D polygon triangulation (handles concave Osaka building footprints). */
+/** Robust ear-clipping 2D polygon triangulation (handles concave building footprints). */
 export const ShapeUtils = {
   triangulateShape(contour: Vector2[], _holes: Vector2[][] = []): number[][] {
     const n = contour.length;

@@ -1,31 +1,31 @@
-"""Download and bake real-world data for the Tsutenkaku / Tennoji map.
+"""Download and bake real-world data for one 2 km map.
 
 Sources (attribution is shown in-game and in the README):
   - OpenStreetMap via the Overpass API  (c) OpenStreetMap contributors, ODbL
   - GSI Japan tiles (cyberjapandata.gsi.go.jp): seamless aerial photo, 5 m elevation (dem5a)
 
-Outputs into public/osaka/:
+Outputs into public/maps/<id>/ (see cells.py):
   map.json    roads (graph), buildings, parks, water, rails, trees  (local metres, x = east, z = south)
   dem.bin     uint16 little-endian height grid in centimetres above the lowest point
   ground.jpg  aerial photo of the playable area
   far.jpg     low-resolution aerial photo of the surroundings
 
-Run:  python tools/fetch_osaka.py        (raw downloads are cached in tools/.cache)
+Run:  python tools/fetch_map.py <map id>   (see cells.py; raw downloads are cached in tools/.cache)
 """
 import io, json, math, os, sys, time, hashlib, random
 import numpy as np
 import requests
 from PIL import Image
 
+from cells import S, W, N, E, OUT  # the cell named by the first argument
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'public', 'osaka')
 CACHE = os.path.join(ROOT, 'tools', '.cache')
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(CACHE, exist_ok=True)
 UA = {'User-Agent': 'open-world-map-baker/1.0'}
 
-# playable area: Shin-Imamiya / Shinsekai in the west to Shitennoji / Tennoji station in the east
-S, W, N, E = 34.6435, 135.5010, 34.6560, 135.5180
+# playable area: one 2 km cell of the grid, chosen by the first argument (see cells.py)
 LAT0, LON0 = (S + N) / 2, (W + E) / 2
 M_LAT = 110920.0
 M_LON = 111320.0 * math.cos(math.radians(LAT0))
@@ -58,6 +58,10 @@ def http(url, **kw):
     raise RuntimeError(f'{url} -> {r.status_code}')
 
 
+def log(text):
+    print(text, flush=True)  # shown as it happens in the dev server's console
+
+
 # ---------------------------------------------------------------- tiles
 def px(lat, lon, z):
     n = 256 * 2 ** z
@@ -70,8 +74,12 @@ def mosaic(layer, ext, z, s, w, n, e, mode):
     x1, y1 = px(s, e, z)
     tx0, ty0, tx1, ty1 = int(x0 // 256), int(y0 // 256), int(x1 // 256), int(y1 // 256)
     img = Image.new(mode, ((tx1 - tx0 + 1) * 256, (ty1 - ty0 + 1) * 256))
+    total, done = (tx1 - tx0 + 1) * (ty1 - ty0 + 1), 0
     for tx in range(tx0, tx1 + 1):
         for ty in range(ty0, ty1 + 1):
+            done += 1
+            if done == total or done % max(1, total // 5) == 0:
+                log(f'  {layer} z{z}: タイル {done}/{total}')
             url = f'https://cyberjapandata.gsi.go.jp/xyz/{layer}/{z}/{tx}/{ty}.{ext}'
             data = cached(f'{layer}_{z}_{tx}_{ty}.{ext}', lambda: http(url))
             if data:
@@ -101,8 +109,16 @@ def bake_dem():
     a = np.asarray(img).astype(np.int64)
     v = a[..., 0] * 65536 + a[..., 1] * 256 + a[..., 2]
     h = np.where(v < 2 ** 23, v, v - 2 ** 24) * 0.01
-    nodata = v == 2 ** 23
+    nodata = (v == 2 ** 23) | (v == 0)  # marked as no data, or no tile at all (black)
     h[nodata] = np.nan
+    if nodata.any():
+        # the 5 m survey does not cover all of Japan (mountains, islands): take those parts from the 10 m one
+        coarse = np.asarray(mosaic('dem_png', 'png', 14, S - m, W - m, N + m, E + m, 'RGB')).astype(np.int64)
+        cv = coarse[..., 0] * 65536 + coarse[..., 1] * 256 + coarse[..., 2]
+        ch = np.where(cv < 2 ** 23, cv, cv - 2 ** 24) * 0.01
+        ch[(cv == 2 ** 23) | (cv == 0)] = 0  # the sea
+        ch = np.asarray(Image.fromarray(ch.astype(np.float32), 'F').resize((h.shape[1], h.shape[0]), Image.BILINEAR))
+        h = np.where(nodata, ch, h)
     # fill gaps (water, missing survey) from neighbours
     for _ in range(60):
         if not np.isnan(h).any():
@@ -165,9 +181,10 @@ out body; >; out skel qt;"""
 
 
 ROAD_CLASS = {  # class id, default width (m), cars allowed, AI traffic allowed
-    'trunk': (0, 18, 1, 1), 'primary': (0, 16, 1, 1), 'secondary': (1, 12, 1, 1), 'tertiary': (2, 9, 1, 1),
-    'trunk_link': (2, 7, 1, 1), 'primary_link': (2, 7, 1, 1), 'secondary_link': (2, 7, 1, 1), 'tertiary_link': (2, 6, 1, 1),
-    'unclassified': (3, 6, 1, 0), 'residential': (3, 5.5, 1, 0), 'living_street': (3, 5, 1, 0), 'service': (4, 4, 1, 0),
+    'motorway': (7, 10, 1, 1), 'motorway_link': (7, 7, 1, 1),  # expressways (the game treats class 7 as arterials without walkers)
+    'trunk': (0, 9, 1, 1), 'primary': (0, 9, 1, 1), 'secondary': (1, 8, 1, 1), 'tertiary': (2, 6.5, 1, 1),
+    'trunk_link': (2, 5, 1, 1), 'primary_link': (2, 5, 1, 1), 'secondary_link': (2, 5, 1, 1), 'tertiary_link': (2, 5, 1, 1),
+    'unclassified': (3, 5, 1, 0), 'residential': (3, 4.5, 1, 0), 'living_street': (3, 4.5, 1, 0), 'service': (4, 3, 1, 0),
     'pedestrian': (5, 6, 0, 0), 'footway': (6, 2.4, 0, 0), 'path': (6, 2.2, 0, 0), 'steps': (6, 2.4, 0, 0), 'cycleway': (6, 2.4, 0, 0),
 }
 
@@ -206,13 +223,99 @@ def pip(x, z, ring):
     return c
 
 
+def read_roads(ways, nodes):
+    """The ways that are roads, and how often each node is used (more than once: split there)."""
+    use = {}
+    road_ways = []
+    for w in ways.values():
+        t = w.get('tags', {})
+        hw = t.get('highway')
+        if hw not in ROAD_CLASS or t.get('tunnel') in ('yes', 'building_passage') and hw in ('footway', 'steps'):
+            continue
+        if t.get('tunnel') == 'yes' or str(t.get('layer', '0')).startswith('-') or t.get('indoor') == 'yes' or t.get('area') == 'yes':
+            continue
+        if t.get('access') in ('private', 'no') and hw == 'service':
+            continue
+        cls, width, car, ai = ROAD_CLASS[hw]
+        try:
+            lanes = int(str(t.get('lanes', '0')).split(';')[0])
+        except ValueError:
+            lanes = 0
+        if cls == 7:
+            if lanes:
+                width = max(width if lanes >= 2 else 4, lanes * 3.1 + 1.2)
+        elif lanes and car:
+            width = lanes * 3.0 + 0.6  # as mapped
+        elif car and hw in ('trunk', 'primary', 'secondary', 'tertiary') and t.get('oneway') in ('yes', '-1', '1'):
+            width = {0: 7, 1: 6.5, 2: 6}[cls]  # one carriageway of a divided road
+        ids = [n for n in w['nodes'] if n in nodes]
+        ow = t.get('oneway')
+        if ow == '-1':
+            ids.reverse()
+        oneway = 1 if ow in ('yes', '-1', '1') or t.get('junction') == 'roundabout' else 0
+        if cls == 7 and ow != 'no':
+            oneway = 1  # implied on expressways
+        # elevated carriageways keep their OSM layer (the game works out their height); footbridges stay on the ground
+        bridge = 0
+        if car and t.get('bridge') and t.get('bridge') != 'no':
+            try:
+                bridge = max(1, min(5, int(t.get('layer', 1))))
+            except ValueError:
+                bridge = 1
+        road_ways.append((ids, cls, round(width, 1), car, ai, oneway, bridge, t.get('name', '')))
+        for k, n in enumerate(ids):
+            use[n] = use.get(n, 0) + (2 if k in (0, len(ids) - 1) else 1)
+    return road_ways, use
+
+
+def split(ids, use):
+    """A way cut into the stretches between its junctions."""
+    start = 0
+    for k in range(1, len(ids)):
+        if use[ids[k]] > 1 or k == len(ids) - 1:
+            yield ids[start:k + 1]
+            start = k
+
+
+def clip(pts):
+    """The parts of a line inside the map, cut exactly at its edge so that the next map's roads meet them.
+
+    Each part is a list of (index into pts, or None for a point made on the edge, and the point)."""
+    parts, part = [], []
+    for i in range(len(pts) - 1):
+        (x0, z0), (x1, z1) = pts[i], pts[i + 1]
+        t0, t1 = 0.0, 1.0
+        for p, q in ((x0 - x1, x0 + HX), (x1 - x0, HX - x0), (z0 - z1, z0 + HZ), (z1 - z0, HZ - z0)):
+            if p == 0:
+                if q < 0:
+                    t1 = -1.0
+            elif p < 0:
+                t0 = max(t0, q / p)
+            else:
+                t1 = min(t1, q / p)
+        if t0 >= t1:
+            continue
+        at = lambda t: (x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
+        if not part:
+            part = [(i, pts[i]) if t0 == 0 else (None, at(t0))]
+        part.append((i + 1, pts[i + 1]) if t1 == 1 else (None, at(t1)))
+        if t1 < 1:
+            parts.append(part)
+            part = []
+    if part:
+        parts.append(part)
+    return [p for p in parts if sum(math.dist(a[1], b[1]) for a, b in zip(p, p[1:])) >= 1]
+
+
 def main():
+    log('1/4 道路と建物を取得中（OpenStreetMap）')
     osm = fetch_osm()
     nodes = {e['id']: to_local(e['lat'], e['lon']) for e in osm['elements'] if e['type'] == 'node'}
     ways = {e['id']: e for e in osm['elements'] if e['type'] == 'way'}
     rels = [e for e in osm['elements'] if e['type'] == 'relation']
     rng = random.Random(7)
 
+    log('2/4 標高を取得中（国土地理院）')
     grid, nx, nz = bake_dem()
 
     def height(x, z):
@@ -246,7 +349,7 @@ def main():
             h = None
         if h is None:
             r = random.Random(osm_id)
-            # unmapped heights: this part of Osaka is mostly two to five storeys
+            # unmapped heights: most are two to five storeys
             if a < 70: h = r.uniform(5.5, 8)
             elif a < 160: h = r.uniform(6.5, 10)
             elif a < 400: h = r.uniform(8, 15)
@@ -267,33 +370,7 @@ def main():
                     add_building([nodes[n] for n in w['nodes'] if n in nodes], t, r['id'] * 1000 + m['ref'] % 1000)
 
     # ---- roads: split ways into graph edges at shared nodes
-    use = {}
-    road_ways = []
-    for w in ways.values():
-        t = w.get('tags', {})
-        hw = t.get('highway')
-        if hw not in ROAD_CLASS or t.get('tunnel') in ('yes', 'building_passage') and hw in ('footway', 'steps'):
-            continue
-        if t.get('tunnel') == 'yes' or str(t.get('layer', '0')).startswith('-') or t.get('indoor') == 'yes' or t.get('area') == 'yes':
-            continue
-        if t.get('access') in ('private', 'no') and hw == 'service':
-            continue
-        cls, width, car, ai = ROAD_CLASS[hw]
-        try:
-            lanes = int(str(t.get('lanes', '0')).split(';')[0])
-        except ValueError:
-            lanes = 0
-        if lanes and car:
-            width = max(width if lanes >= 2 else 4, lanes * 3.1 + 1.2)
-        ids = [n for n in w['nodes'] if n in nodes]
-        ow = t.get('oneway')
-        if ow == '-1':
-            ids.reverse()
-        oneway = 1 if ow in ('yes', '-1', '1') or t.get('junction') == 'roundabout' else 0
-        bridge = 1 if t.get('bridge') and t.get('bridge') != 'no' else 0
-        road_ways.append((ids, cls, round(width, 1), car, ai, oneway, bridge, t.get('name', '')))
-        for k, n in enumerate(ids):
-            use[n] = use.get(n, 0) + (2 if k in (0, len(ids) - 1) else 1)
+    road_ways, use = read_roads(ways, nodes)
 
     node_index, node_list, edges = {}, [], []
 
@@ -303,47 +380,19 @@ def main():
             node_list.append(nodes[n])
         return node_index[n]
 
-    for ids, cls, width, car, ai, oneway, bridge, name in road_ways:
-        start = 0
-        for k in range(1, len(ids)):
-            if use[ids[k]] > 1 or k == len(ids) - 1:
-                seg = ids[start:k + 1]
-                start = k
-                pts = [nodes[n] for n in seg]
-                # keep only the part inside the map (with a small margin)
-                keep = [abs(p[0]) <= HX - 4 and abs(p[1]) <= HZ - 4 for p in pts]
-                run = []
-                for i, ok in enumerate(keep + [False]):
-                    if ok:
-                        run.append(i)
-                    elif run:
-                        if len(run) >= 2:
-                            edges.append({'a': nid(seg[run[0]]), 'b': nid(seg[run[-1]]), 'k': cls, 'w': width, 'car': car, 'ai': ai, 'o': oneway,
-                                          'br': bridge, 'p': [pts[i] for i in run]})
-                        run = []
+    def new_node(q):
+        node_list.append(q)
+        return len(node_list) - 1
 
-    # ---- burn bridges into the terrain as embankments (the survey shows the cutting below them)
-    for e in edges:
-        if not e['br'] or len(e['p']) < 2:
-            continue
-        p = e['p']
-        h0, h1 = height(*p[0]), height(*p[-1])
-        total = sum(math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) for i in range(len(p) - 1)) or 1
-        run = 0.0
-        half = e['w'] / 2 + 3
-        for i in range(len(p) - 1):
-            seg = math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1])
-            steps = max(1, int(seg / 2))
-            for s in range(steps + 1):
-                f = s / steps
-                x, z = p[i][0] + (p[i + 1][0] - p[i][0]) * f, p[i][1] + (p[i + 1][1] - p[i][1]) * f
-                hh = h0 + (h1 - h0) * (run + seg * f) / total
-                i0, i1 = int((x - half + HX) / CELL), int((x + half + HX) / CELL) + 1
-                j0, j1 = int((z - half + HZ) / CELL), int((z + half + HZ) / CELL) + 1
-                for jj in range(max(0, j0), min(nz, j1 + 1)):
-                    for ii in range(max(0, i0), min(nx, i1 + 1)):
-                        grid[jj, ii] = max(grid[jj, ii], hh)
-            run += seg
+    for ids, cls, width, car, ai, oneway, bridge, name in road_ways:
+        for seg in split(ids, use):
+            for part in clip([nodes[n] for n in seg]):
+                pts = [q for _, q in part]
+                ends = [nid(seg[i]) if i is not None else new_node(q) for i, q in (part[0], part[-1])]
+                edges.append({'a': ends[0], 'b': ends[1], 'k': cls, 'w': width, 'car': car, 'ai': ai, 'o': oneway, 'br': bridge, 'p': pts})
+
+    if not any(e['car'] and e['k'] != 7 for e in edges):
+        sys.exit('NOROADS')  # the game needs a road to start on
 
     # ---- drop buildings that sit on a carriageway (station decks, mapping offsets)
     cell = 24.0
@@ -409,6 +458,7 @@ def main():
     trees = [t for t in trees if inside(t)]
 
     # ---- write
+    log('3/4 航空写真を取得中（国土地理院）')
     base = float(grid.min())
     dem = np.clip(np.round((grid - base) * 100), 0, 65535).astype('<u2')
     dem.tofile(os.path.join(OUT, 'dem.bin'))
@@ -417,15 +467,18 @@ def main():
     def flat(pts):
         return [round(v * 10) for q in pts for v in q]  # decimetres
 
+    log('4/4 地図データを書き出し中')
     data = {
         'hx': round(HX, 1), 'hz': round(HZ, 1), 'cell': CELL, 'nx': nx, 'nz': nz, 'base': round(base, 2), 'farScale': far_k,
         'origin': [LAT0, LON0], 'mLat': M_LAT, 'mLon': round(M_LON, 2),
         'nodes': flat(node_list),
-        'edges': [[e['a'], e['b'], e['k'], round(e['w'] * 10), e['car'], e['ai'], e['o'], flat(e['p'])] for e in edges],
+        'edges': [[e['a'], e['b'], e['k'], round(e['w'] * 10), e['car'], e['ai'], e['o'], flat(e['p']), e['br']] for e in edges],
         'buildings': [[round(b['h'] * 10), flat(b['p'])] for b in kept],
         'named': [[b['name'], round(b['c'][0]), round(b['c'][1]), b['h'], round(b['a'])] for b in kept if b['name'] and b['a'] > 600],
         'green': [flat(r) for r in green], 'water': [flat(r) for r in water], 'rails': [flat(r) for r in rails], 'trees': flat(trees),
     }
+    if not os.path.exists(os.path.join(OUT, 'stores.json')):
+        open(os.path.join(OUT, 'stores.json'), 'w').write('[]')
     with open(os.path.join(OUT, 'map.json'), 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     print(f'extent {2 * HX:.0f} x {2 * HZ:.0f} m, dem {nx}x{nz}, height range {grid.min():.1f}..{grid.max():.1f} m')

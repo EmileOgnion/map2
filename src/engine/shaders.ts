@@ -1,4 +1,4 @@
-// Hand-crafted GLSL ES 3.00 shaders for the custom Osaka City WebGL2 engine.
+// Hand-crafted GLSL ES 3.00 shaders for the custom CITY MAP WebGL2 engine.
 // Fixed vertex attribute locations shared across main and shadow VAOs:
 //   0: aPosition (vec3)   1: aNormal (vec3)    2: aUv (vec2)       3: aUv1 (vec2)
 //   4: aColor (vec4)      5: aSkinIndex (vec4) 6: aSkinWeight (vec4)

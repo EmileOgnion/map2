@@ -9,6 +9,10 @@ export class Input {
   /** Analogue stick of the touch controls, each axis -1..1 (x right, y forward). Adds to W A S D. */
   stickX = 0;
   stickY = 0;
+  /** The same for a game controller (see Gamepad.ts). */
+  padX = 0;
+  padY = 0;
+  padBrake = 0; // 0..1, slows a car to a stop without reversing
   private dragging = false;
   onLockChange: (locked: boolean) => void = () => {};
 
@@ -67,8 +71,10 @@ export class Input {
   /** How far a movement key is "pressed": 1 for the key itself, otherwise the stick's share in that direction. */
   private amount(code: string) {
     if (this.down.has(code)) return 1;
-    const v = code === 'KeyW' ? this.stickY : code === 'KeyS' ? -this.stickY : code === 'KeyD' ? this.stickX : code === 'KeyA' ? -this.stickX : 0;
-    return v > 0.12 ? v : 0; // dead zone
+    const of = (x: number, y: number) => (code === 'KeyW' ? y : code === 'KeyS' ? -y : code === 'KeyD' ? x : code === 'KeyA' ? -x : 0);
+    const touch = of(this.stickX, this.stickY);
+    // dead zone for the touch stick; the controller has applied its own already
+    return Math.max(touch > 0.12 ? touch : 0, of(this.padX, this.padY), 0);
   }
   /** Camera movement from a touch drag, in the same units as mouse pixels. */
   look(dx: number, dy: number) {

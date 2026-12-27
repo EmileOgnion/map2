@@ -20,18 +20,15 @@ export class Airplane {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   heading = 0;
-  health = 100;
   spin = 0; // engine spool 0..1
   speed = 0; // along the nose
   piloted = false;
-  destroyed = false;
-  respawnT = 0;
   impact = 0;
   night = 0;
   readonly radius = 2.4;
   readonly title = 'Vietjet A321';
   readonly help = '✈️ <b>W</b> 加速 / <b>S</b> 減速 / <b>A D</b> 旋回 / <b>Space</b> 機首上げ（110km/h 以上で離陸）/ <b>Shift</b> 機首下げ。着陸して止まり <b>E</b> で降りる。';
-  readonly music = true;
+  readonly airliner = true; // marked in red on the maps
   readonly camDist = 26;
   readonly camLift = 3;
   /** Where the pilot steps out: beside the forward door. */
@@ -54,10 +51,8 @@ export class Airplane {
     this.pos.set(this.home.x, this.city.groundHeight(this.home.x, this.home.z), this.home.z);
     this.vel.set(0, 0, 0);
     this.heading = this.home.heading;
-    this.health = 100;
     this.spin = this.speed = this.pitch = this.roll = this.gearUp = 0;
     this.piloted = false;
-    this.destroyed = false;
     this.group.visible = true;
     this.model.animate(0, 0, 0, this.night);
     this.sync();
@@ -82,9 +77,7 @@ export class Airplane {
 
   update(dt: number, input: Input | null, city: City) {
     this.impact = 0;
-    if (this.destroyed) return;
-    const alive = this.health > 0;
-    const ctl = this.piloted && alive ? input : null;
+    const ctl = this.piloted ? input : null;
     const onGround = this.altitude(city) < 0.05;
 
     let turn = 0, lift = 0, gas = 0;
@@ -106,8 +99,7 @@ export class Airplane {
     if (edge > 700 && !onGround) this.heading += clamp(angleDiff(Math.atan2(-this.pos.x, -this.pos.z), this.heading) * 2, -1, 1) * 0.9 * dt;
     else this.heading += turn * (onGround ? clamp(this.speed / 10, -1, 1) * 0.7 : 0.6) * dt;
 
-    if (!alive) this.vel.y -= 13 * dt;
-    else if (onGround) this.vel.y = lift > 0 && this.speed > ROTATE ? damp(this.vel.y, 9, 2.5, dt) : 0;
+    if (onGround) this.vel.y = lift > 0 && this.speed > ROTATE ? damp(this.vel.y, 9, 2.5, dt) : 0;
     else {
       // below stall speed the wing lets go and the aircraft sinks
       const target = this.speed < STALL ? -4 - (STALL - this.speed) * 0.5 : lift > 0 ? 16 * clamp((this.speed - STALL) / 12, 0, 1) : lift * 12;
@@ -143,10 +135,9 @@ export class Airplane {
       this.pos.y = floor;
       this.vel.y = Math.max(0, this.vel.y);
     }
-    if (this.impact > 4) this.health = Math.max(0, this.health - (this.impact - 4) * 2.5);
 
     const air = this.pos.y - floor > 0.05;
-    const nose = !alive ? 0.5 : air ? -clamp(Math.atan2(this.vel.y, Math.max(this.speed, 20)) + 0.03, -0.35, 0.4) : lift > 0 && this.speed > ROTATE * 0.85 ? -0.12 : 0;
+    const nose = air ? -clamp(Math.atan2(this.vel.y, Math.max(this.speed, 20)) + 0.03, -0.35, 0.4) : lift > 0 && this.speed > ROTATE * 0.85 ? -0.12 : 0;
     this.pitch = damp(this.pitch, nose, 2.5, dt);
     this.roll = damp(this.roll, air ? -turn * 0.5 * clamp(this.speed / STALL, 0, 1) : 0, 2.2, dt);
     const up = this.pos.y - floor > 10 ? 1 : 0;

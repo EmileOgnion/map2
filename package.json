@@ -1,5 +1,5 @@
 {
-  "name": "osaka-city",
+  "name": "city-map",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -7,10 +7,12 @@
     "dev": "vite --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:public": "python tools/make_public.py",
+    "preview:public": "vite preview --outDir citymap_public"
   },
-  "dependencies": {},
   "devDependencies": {
+    "sharp": "^0.35.6",
     "typescript": "^7.0.2",
     "vite": "^8.3.7"
   }

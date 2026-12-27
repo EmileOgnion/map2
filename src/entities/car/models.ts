@@ -1,7 +1,7 @@
 import { CarDef, CarBuilder, Paint, Rig, FIN, curve, rect, circle, poly, SANS, GOTHIC } from './CarKit';
 import { Body, sectOf, wheel, wheelWell, seat, cockpit, mirror, lampStrip, flankStrip, flankX, sideBand, topBand, sillBand, windowCut, arch, seam, plate, WheelSpec } from './parts';
 
-/** The road cars: liftback, luxury minivan, patrol saloon, high-roof ambulance and rescue tender. */
+/** The road cars: liftback, luxury minivan, patrol saloon, high-roof ambulance, rescue tender and city bus. */
 
 const BLACK = '#0a0a0b', DARK = 0x17181b;
 const LAMP = 0xfff3d8, TAIL = 0xff1a14, AMBER = 0xffa62b, BEACON = 0xff2a1a;
@@ -256,121 +256,6 @@ function alphard(): CarDef {
       lampStrip(b, -0.8, -0.42, 1.14, (x) => B.z0 - tailZ(x) + tailZ(0.8) - 0.004, [0.036, 0.012], TAIL, 1.9, 3);
       lampStrip(b, 0.42, 0.8, 1.14, (x) => B.z0 - tailZ(x) + tailZ(0.8) - 0.004, [0.036, 0.012], TAIL, 1.9, 3);
       b.box([1.36, 0.04, 0.3], [0, 1.89, -2.44], { color, fin: 'paint', round: 0.6, bone: gate, rot: [-0.12, 0, 0] });
-    },
-  };
-}
-
-// ------------------------------------------------------------------ patrol saloon (Osaka Prefectural Police)
-function patrol(): CarDef {
-  const B: Body = {
-    z0: -2.425, z1: 2.425, crown: 0.05, tuck: 0.035,
-    top: curve([[-2.425, 0.96], [-2.3, 1.03], [-1.75, 1.07], [-1.0, 1.4], [-0.2, 1.455], [0.3, 1.39], [1.05, 0.98], [1.8, 0.89], [2.3, 0.77], [2.425, 0.7]]),
-    belt: curve([[-2.425, 0.9], [-1.75, 0.99], [-1.0, 0.97], [0.9, 0.93], [1.05, 0.91], [1.8, 0.83], [2.425, 0.62]]),
-    halfW: curve([[-2.425, 0.68], [-2.3, 0.8], [-2.0, 0.87], [-1.2, 0.895], [0, 0.9], [1.4, 0.895], [2.1, 0.85], [2.3, 0.78], [2.425, 0.64]]),
-    roofW: curve([[-2.425, 0.62], [-1.9, 0.72], [-1.75, 0.7], [-1.0, 0.6], [0.3, 0.6], [1.05, 0.74], [1.8, 0.76], [2.425, 0.56]]),
-    floor: curve([[-2.425, 0.36], [-2.15, 0.26], [-1.7, 0.2], [1.8, 0.2], [2.2, 0.24], [2.425, 0.3]]),
-  };
-  const sect = sectOf(B);
-  const FA = 1.47, RA = -1.43, D = 0.68, TX = 0.78, AR = 0.39;
-  const W: WheelSpec = { d: D, w: 0.215, rim: 0.43, style: 'alloy' };
-  const rig = new Rig();
-  const spins = [[TX, FA], [-TX, FA], [TX, RA], [-TX, RA]].map(([x, z]) => rig.wheel([x, D / 2, z], D, z > 0));
-  const FD = 1.02, MD = -0.08, RD = -1.0;
-  const dFL = rig.door([0.865, 0.6, FD], 'swing', 1, 'front', 1.15), dFR = rig.door([-0.865, 0.6, FD], 'swing', -1, 'driver', 1.15);
-  const dRL = rig.door([0.87, 0.6, MD], 'swing', 1, 'rear', 1.1), dRR = rig.door([-0.87, 0.6, MD], 'swing', -1, 'rear', 1.1);
-  rig.seat = [-0.38, 0.42, 0.05];
-  rig.driver = rig.bone(rig.seat);
-  const noseZ = (x: number) => 0.07 * (1 - (x / 0.64) ** 2), tailZ = (x: number) => 0.05 * (1 - (x / 0.68) ** 2);
-  const split = curve([[-2.425, 0.79], [-1.5, 0.75], [1.5, 0.71], [2.425, 0.6]]); // where black meets white
-  const WHITE = '#f2f2ef', PANDA = '#0e0f11';
-
-  return {
-    key: 'police', rig,
-    extent: { z0: -2.47, z1: 2.47, hw: 0.93, h: 1.52, mirror: false },
-    paint(p: Paint) {
-      for (const v of ['L', 'R'] as const) {
-        p.view(v);
-        p.put(rect(-2.5, 0, 5, 1.6), WHITE, FIN.paint);
-        p.put((c) => {
-          c.moveTo(-2.5, 0);
-          for (let k = 0; k <= 30; k++) c.lineTo(-2.5 + k / 6, split(-2.5 + k / 6));
-          c.lineTo(2.5, 0);
-          c.closePath();
-        }, PANDA, FIN.paint);
-        flankShade(p, -2.5, 5, 0.2, 0.7);
-        windowCut(p, sideBand(sect, -1.52, 0.99, 0.03, 0.055));
-        p.put(sideBand(sect, 0.72, 1.0, 0.0, 0.02), '#0b0c0e', FIN.gloss);
-        p.put(rect(MD - 0.07, 0.95, 0.13, 0.5), '#0b0c0e', FIN.gloss);
-        p.line(sideBand(sect, -1.52, 0.99, 0.012, 0.04), 0.014, '#cfd2d6', FIN.chrome);
-        arch(p, FA, D / 2, AR);
-        arch(p, RA, D / 2, AR);
-        seam(p, [[FD, 0.3], [FD, 0.93]]);
-        seam(p, [[MD, 0.3], [MD, 1.38]]);
-        seam(p, [[RD, 0.74], [RD + 0.02, 1.0], [RD - 0.1, 1.2]]);
-        seam(p, [[FD, 0.3], [RD + 0.06, 0.3]]);
-        for (const z of [0.1, -0.86]) p.put(rect(z, 0.865, 0.16, 0.03, 0.012), '#cfd2d6', FIN.chrome);
-        p.text('大阪府警', -0.06, 0.825, 0.105, '#15171a', { font: GOTHIC, weight: 900, spread: 0.42 });
-        p.text('POLICE', -0.06, 0.5, 0.1, '#f2f2f2', { font: '"Arial Black","Arial",sans-serif', weight: 900, spread: 0.16 });
-        p.put(poly([[2.425, 0.62], [2.1, 0.74], [1.9, 0.8], [1.95, 0.83], [2.425, 0.7]]), '#14171b', FIN.lens);
-        p.put(poly([[-2.425, 0.74], [-2.05, 0.78], [-2.0, 0.9], [-2.425, 0.88]]), '#5d0b0f', FIN.lens);
-      }
-      p.view('top');
-      p.put(rect(-2.5, -1, 5, 2), WHITE, FIN.paint);
-      p.put(rect(1.03, -0.8, 0.09, 1.6), BLACK, FIN.plastic);
-      windowCut(p, topBand(sect, 0.32, 1.05, 0.05));
-      windowCut(p, topBand(sect, -1.7, -1.04, 0.06));
-      seam(p, [[1.14, 0.76], [1.9, 0.74], [2.3, 0.6], [2.36, 0], [2.3, -0.6], [1.9, -0.74], [1.14, -0.76]]);
-      seam(p, [[-1.76, 0.68], [-2.3, 0.66], [-2.36, 0], [-2.3, -0.66], [-1.76, -0.68], [-1.76, 0.68]]);
-      p.view('front');
-      p.put(rect(-1, 0, 2, 1.6), PANDA, FIN.paint);
-      p.put(rect(-1, 0.66, 2, 1), WHITE, FIN.paint);
-      p.put(poly([[-0.44, 0.65], [0.44, 0.65], [0.36, 0.48], [-0.36, 0.48]]), '#050506', FIN.gloss);
-      p.line(poly([[-0.44, 0.65], [0.44, 0.65], [0.36, 0.48], [-0.36, 0.48]]), 0.014, '#cfd2d6', FIN.chrome);
-      for (let k = 0; k < 4; k++) p.put(rect(-0.4, 0.5 + k * 0.038, 0.8, 0.008), '#3a3d42', FIN.chrome);
-      p.put(circle(0, 0.575, 0.04), '#c9a227', FIN.chrome); // badge
-      for (const s of [-1, 1]) p.put(poly([[s * 0.64, 0.66], [s * 0.46, 0.66], [s * 0.42, 0.56], [s * 0.64, 0.58]]), '#14171b', FIN.lens);
-      p.put(rect(-0.56, 0.3, 1.12, 0.07, 0.02), '#050506', FIN.plastic);
-      plate(p, 0, 0.42, '大阪 800', 'た', '11-10');
-      p.view('rear');
-      p.put(rect(-1, 0, 2, 1.6), PANDA, FIN.paint);
-      p.put(rect(-1, 0.77, 2, 1), WHITE, FIN.paint);
-      for (const s of [-1, 1]) {
-        p.put(rect(s * 0.47 - 0.2, 0.72, 0.4, 0.13, 0.03), '#5d0b0f', FIN.lens);
-        p.put(rect(s * 0.25 - 0.05, 0.74, 0.1, 0.09, 0.02), '#d9dbdd', FIN.lens);
-      }
-      p.text('大阪府警', 0, 0.9, 0.05, '#15171a', { font: GOTHIC, weight: 900, spread: 0.1 });
-      p.put(rect(-0.6, 0.36, 1.2, 0.05, 0.02), '#050506', FIN.plastic);
-      plate(p, 0, 0.56, '大阪 800', 'た', '11-10');
-    },
-    build(b: CarBuilder) {
-      const color = 0xffffff, white = 0xf2f2ef;
-      b.hull({
-        z0: B.z0, z1: B.z1, sect, color, breaks: [FD, MD, RD],
-        doors: [{ za: MD, zb: FD, side: 1, bone: dFL }, { za: MD, zb: FD, side: -1, bone: dFR }, { za: RD, zb: MD, side: 1, bone: dRL }, { za: RD, zb: MD, side: -1, bone: dRR }],
-        glassSide: [-1.58, 1.04], glassTop: [[0.28, 1.1], [-1.76, -1.0]], cabin: [-1.7, 1.04],
-        glass: (z, top) => (top ? [0x1c2a31, 0.36] : [0x17232b, 0.42]),
-        capFront: { bulge: noseZ }, capRear: { bulge: tailZ },
-      });
-      spins.forEach((bone, i) => {
-        const side = i % 2 ? -1 : 1, z = i < 2 ? FA : RA;
-        wheel(b, [side * TX, D / 2, z], side, bone, W);
-        wheelWell(b, side, [side * 0.88, D / 2, z], AR, 0.34);
-      });
-      saloonCabin(b, rig, { hw: 0.82, floorY: 0.25, fire: 1.04, back: -1.28, frontZ: 0.05, rearZ: -0.85, dashZ: 0.8, dashY: 0.82 });
-      mirror(b, 1, [flankX(sect, 0.84, 0.97), 0.99, 0.84], dFL, white);
-      mirror(b, -1, [-flankX(sect, 0.84, 0.97), 0.99, 0.84], dFR, white);
-      // roof beacon: white pedestal, red bar with a chrome centre and a speaker ahead of it
-      b.box([0.95, 0.1, 0.5], [0, 1.5, -0.2], { color: white, fin: 'paint', round: 0.5 });
-      b.box([1.24, 0.13, 0.3], [0, 1.62, -0.2], { color: BEACON, fin: 'lens', glow: 3.2, round: 0.7 });
-      b.box([0.16, 0.14, 0.32], [0, 1.62, -0.2], { color: 0xcfd2d6, fin: 'chrome' });
-      b.box([0.2, 0.08, 0.14], [0, 1.6, 0.04], { color: 0x101113, fin: 'plastic', round: 0.5 });
-      for (const s of [-1, 1]) {
-        b.box([0.52, 0.014, 0.022], [s * 0.2 - 0.06, 1.005, 1.01], { color: 0x09090a, fin: 'plastic', rot: [0, 0.1, -0.03] });
-        lampStrip(b, s * 0.46, s * 0.6, 0.615, (x) => B.z1 + noseZ(x) - noseZ(0.62) + 0.004, [0.05, 0.012], LAMP, 3.2, 2);
-        flankStrip(b, sect, s, 2.4, 2.02, (z) => 0.66 + (2.425 - z) * 0.33, [0.03, 0.012], LAMP, 2.6);
-        b.box([0.1, 0.06, 0.02], [s * 0.2, 0.56, B.z1 + noseZ(0.2) - noseZ(0.62) + 0.01], { color: BEACON, fin: 'lens', glow: 2.8 });
-        lampStrip(b, s * 0.3, s * 0.64, 0.79, (x) => B.z0 - tailZ(x) + tailZ(0.66) - 0.004, [0.07, 0.012], TAIL, 1.8, 3);
-      }
     },
   };
 }
@@ -679,23 +564,132 @@ function rescueTruck(): CarDef {
   };
 }
 
+// ------------------------------------------------------------------ city bus (a made-up operator's livery)
+function bus(): CarDef {
+  const CREAM = '#f1ead6', cream = 0xf1ead6, GREEN = '#1f7a55', DEEP = '#14533a', SILVER = 0xc9ccd0, INK = '#15171a';
+  const B: Body = {
+    z0: -4.2, z1: 4.2, crown: 0.05, tuck: 0.012, re: 0.1, rb: 0.08,
+    top: curve([[-4.2, 2.92], [-4.05, 3.0], [3.9, 3.0], [4.1, 2.94], [4.2, 2.82]]),
+    belt: () => 1.42,
+    halfW: curve([[-4.2, 1.1], [-4.08, 1.17], [3.95, 1.17], [4.12, 1.12], [4.2, 1.04]]),
+    roofW: () => 1.08,
+    floor: curve([[-4.2, 0.62], [-3.9, 0.48], [3.9, 0.48], [4.2, 0.56]]),
+  };
+  const sect = sectOf(B);
+  const FA = 2.55, RA = -2.3, D = 0.96, TX = 1.0, AR = 0.57;
+  const rig = new Rig();
+  const spins = [[TX, FA], [-TX, FA], [TX - 0.02, RA], [0.02 - TX, RA]].map(([x, z]) => rig.wheel([x, D / 2, z], D, z > 0));
+  // passenger doors on the kerb side (ahead of the front wheel, and amidships), the driver's own on the right
+  const F0 = 3.2, F1 = 4.0, M0 = -0.6, M1 = 0.45, C0 = 3.2, C1 = 3.98;
+  rig.door([1.16, 1.2, F1], 'slide', 1, 'front', 0.75);
+  rig.door([1.16, 1.2, M1], 'slide', 1, 'rear', 1.0);
+  const dD = rig.door([-1.16, 1.2, C1], 'swing', -1, 'driver', 1.1);
+  rig.seat = [-0.66, 1.12, 3.45];
+  rig.driver = rig.bone(rig.seat);
+  const noseZ = (x: number) => 0.06 * (1 - (x / 1.04) ** 2);
+  const PANES: [number, number][] = [[-4.0, 0.95], [-2.95, 0.95], [-1.9, 1.18], [0.65, 1.15], [1.9, 1.15]];
+
+  return {
+    key: 'bus', rig,
+    extent: { z0: -4.24, z1: 4.26, hw: 1.2, h: 3.06, mirror: false },
+    paint(p: Paint) {
+      for (const v of ['L', 'R'] as const) {
+        p.view(v);
+        p.put(rect(-4.3, 0, 8.6, 3.1), CREAM, FIN.paint);
+        flankShade(p, -4.3, 8.6, 0.5, 1.2);
+        p.put(sillBand(sect, -4.2, 4.2, 0.08), '#3a3d40', FIN.plastic);
+        p.put(rect(-4.2, 0.88, 8.4, 0.3), GREEN, FIN.paint);
+        p.put(rect(-4.2, 1.22, 8.4, 0.05), DEEP, FIN.paint);
+        p.put(rect(-4.2, 2.62, 8.4, 0.09), GREEN, FIN.paint);
+        for (const [z, w] of PANES) windowCut(p, rect(z, 1.52, w, 0.96, 0.06));
+        if (v === 'L') {
+          for (const [a, b] of [[F0, F1], [M0, M1]]) {
+            windowCut(p, rect(a + 0.07, 0.8, (b - a) / 2 - 0.1, 1.68, 0.05));
+            windowCut(p, rect((a + b) / 2 + 0.03, 0.8, (b - a) / 2 - 0.1, 1.68, 0.05));
+            seam(p, [[a, 0.52], [a, 2.55], [b, 2.55], [b, 0.52]]);
+            seam(p, [[(a + b) / 2, 0.52], [(a + b) / 2, 2.55]]);
+          }
+        } else {
+          windowCut(p, rect(C0 + 0.08, 1.52, C1 - C0 - 0.16, 0.96, 0.06));
+          seam(p, [[C0, 0.7], [C0, 2.55], [C1, 2.55], [C1, 0.7]]);
+        }
+        arch(p, FA, D / 2, AR, 0.05);
+        arch(p, RA, D / 2, AR, 0.05);
+        p.text('CITY BUS', -0.9, 2.79, 0.16, DEEP, { weight: 900, italic: true, maxW: 2.4 });
+      }
+      p.view('top');
+      p.put(rect(-4.3, -1.25, 8.6, 2.5), CREAM, FIN.paint);
+      p.put(rect(-3.0, -0.8, 3.0, 1.6, 0.06), '#d8dadd', FIN.paint); // air conditioner
+      p.view('front');
+      p.put(rect(-1.25, 0, 2.5, 3.1), CREAM, FIN.paint);
+      windowCut(p, rect(-1.0, 1.32, 2.0, 1.16, 0.09), 0.05);
+      p.put(rect(-0.92, 2.5, 1.84, 0.28, 0.03), INK, FIN.gloss);
+      p.text('市内循環', 0, 2.64, 0.2, '#ffb22e', { font: GOTHIC, weight: 900, spread: 0.3 });
+      p.put(rect(-1.04, 0.92, 2.08, 0.2, 0.03), GREEN, FIN.paint);
+      for (const s of [-1, 1]) p.put(rect(s * 0.74 - 0.18, 0.64, 0.36, 0.17, 0.05), '#d9dcdf', FIN.lens);
+      plate(p, 0, 0.72, '横浜 200', 'か', '12-34', { big: true });
+      p.view('rear');
+      p.put(rect(-1.25, 0, 2.5, 3.1), CREAM, FIN.paint);
+      windowCut(p, rect(-0.9, 1.72, 1.8, 0.72, 0.08), 0.05);
+      p.put(rect(-1.1, 0.88, 2.2, 0.3), GREEN, FIN.paint);
+      p.put(rect(-0.62, 2.58, 1.24, 0.26, 0.03), INK, FIN.gloss);
+      p.text('市内循環', 0, 2.71, 0.17, '#ffb22e', { font: GOTHIC, weight: 900, spread: 0.22 });
+      for (const s of [-1, 1]) {
+        p.put(rect(s * 0.93 - 0.07, 1.28, 0.14, 0.36, 0.02), '#8f1014', FIN.lens);
+        p.put(rect(s * 0.93 - 0.07, 1.66, 0.14, 0.16, 0.02), '#c27616', FIN.lens);
+      }
+      plate(p, 0, 0.72, '横浜 200', 'か', '12-34', { big: true });
+    },
+    build(b: CarBuilder) {
+      b.hull({
+        z0: B.z0, z1: B.z1, sect, color: 0xffffff, breaks: [M0, M1, F0, F1],
+        doors: [{ za: F0, zb: F1, side: 1, bone: rig.doors[0].bone }, { za: M0, zb: M1, side: 1, bone: rig.doors[1].bone }, { za: C0, zb: C1, side: -1, bone: dD }],
+        glassSide: [-4.02, 4.0], cabin: [-4.14, 4.16], trim: 0xb9bdb4, headliner: 0xe4e2da,
+        glass: () => [0x17232b, 0.4],
+        capFront: { bulge: noseZ, glass: true, inner: true }, capRear: { glass: true, inner: true },
+      });
+      spins.forEach((bone, i) => {
+        const side = i % 2 ? -1 : 1, front = i < 2;
+        wheel(b, [side * (front ? TX : TX - 0.02), D / 2, front ? FA : RA], side, bone, { d: D, w: 0.27, rim: 0.55, style: 'truck', dual: !front });
+        wheelWell(b, side, [side * 1.14, D / 2, front ? FA : RA], AR, front ? 0.42 : 0.66);
+      });
+      // floor, seats down both sides, grab poles and the driver's place
+      b.box([2.2, 0.04, 8.1], [0, 0.6, 0], { color: 0x4a4f52, fin: 'plastic' });
+      for (let z = -3.6; z < 2.0; z += 0.86)
+        for (const s of [-1, 1]) if (s < 0 || z < M0 - 0.4 || z > M1 + 0.4) seat(b, s * 0.74, 1.0, z, 0x2f5f8a, 0.62);
+      for (const z of [-2.2, -0.8, 0.7, 2.3]) for (const s of [-1, 1]) b.box([0.035, 2.2, 0.035], [s * 0.36, 1.72, z], { color: 0xf0b51e, fin: 'paint' });
+      seat(b, rig.seat[0], rig.seat[1], rig.seat[2], 0x25282d, 0.56);
+      cockpit(b, { seat: rig.seat, dashZ: 3.92, dashY: 1.5, hw: 1.06, driver: rig.driver });
+      // bumpers, lamps and mirrors
+      b.box([2.34, 0.26, 0.16], [0, 0.52, 4.24], { color: 0x3a3d40, fin: 'plastic', round: 0.3 });
+      b.box([2.34, 0.26, 0.16], [0, 0.52, -4.24], { color: 0x3a3d40, fin: 'plastic', round: 0.3 });
+      for (const s of [-1, 1]) {
+        b.box([0.3, 0.12, 0.03], [s * 0.74, 0.725, B.z1 + noseZ(0.74) - noseZ(1.04) + 0.01], { color: LAMP, fin: 'lens', glow: 3 });
+        b.box([0.1, 0.3, 0.02], [s * 0.93, 1.46, B.z0 - 0.008], { color: TAIL, fin: 'lens', glow: 1.7 });
+        b.box([0.04, 0.04, 0.36], [s * 1.2, 2.45, 4.24], { color: 0x101113, fin: 'plastic', rot: [0, s * 0.5, 0] });
+        b.box([0.08, 0.4, 0.18], [s * 1.3, 2.2, 4.36], { color: 0x101113, fin: 'plastic', round: 0.5 });
+        b.box([0.9, 0.016, 0.03], [s * 0.46 - 0.08, 1.34, 4.27], { color: 0x09090a, fin: 'plastic', rot: [0, 0, -0.03] });
+      }
+      b.box([1.5, 0.22, 2.6], [0, 3.08, -1.5], { color: cream, fin: 'paint', round: 0.4 });
+      b.box([1.6, 0.05, 0.1], [0, 3.07, 1.2], { color: SILVER, fin: 'steel' });
+    },
+  };
+}
+
 // ------------------------------------------------------------------ registry
-export type CarKind = 'prius' | 'taxi' | 'alphard' | 'police' | 'ambulance' | 'firetruck';
-const makers: Partial<Record<CarKind, () => CarDef>> = {
+export type CarKind = 'prius' | 'taxi' | 'alphard' | 'ambulance' | 'firetruck' | 'bus';
+const makers: Record<CarKind, () => CarDef> = {
   prius: () => prius(false),
   taxi: () => prius(true),
   alphard,
-  police: patrol,
   ambulance,
   firetruck: rescueTruck,
+  bus,
 };
-const defs = new Map<string, CarDef | null>();
-/** The model of a vehicle kind, or null for kinds that are still built from boxes (the 16式). */
-export function carDef(kind: string): CarDef | null {
+const defs = new Map<CarKind, CarDef>();
+/** The model of a vehicle kind. */
+export function carDef(kind: CarKind): CarDef {
   let d = defs.get(kind);
-  if (d === undefined) {
-    d = makers[kind as CarKind]?.() ?? null;
-    defs.set(kind, d);
-  }
+  if (!d) defs.set(kind, (d = makers[kind]()));
   return d;
 }

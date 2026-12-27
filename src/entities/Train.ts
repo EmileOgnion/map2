@@ -8,8 +8,8 @@ const DWELL = 16; // seconds at the platform
 const a = new THREE.Vector3(), b = new THREE.Vector3();
 
 /**
- * A three-car train running along one line of the railway: it enters at the edge of the map,
- * calls at Tennoji, leaves at the far edge and comes round again after a pause.
+ * A three-car train running along one line of the railway: it appears at one end, calls at the line's stop
+ * if it has one, leaves at the far end and comes round again after a pause.
  */
 export class Train {
   readonly group = new THREE.Group();
@@ -23,7 +23,7 @@ export class Train {
 
   constructor(readonly line: Line, startAt: number) {
     this.s = startAt;
-    this.called = startAt > line.stop;
+    this.called = !Number.isFinite(line.stop) || startAt > line.stop;
     for (const car of this.model.cars) this.group.add(car);
     this.place();
   }
@@ -50,7 +50,7 @@ export class Train {
       // gone: start the next run from the other edge at line speed
       this.s = -this.span / 2;
       this.speed = CRUISE;
-      this.called = false;
+      this.called = !Number.isFinite(this.line.stop);
       this.wait = 20 + Math.random() * 25;
     }
     this.place();

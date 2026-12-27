@@ -1,4 +1,4 @@
-// Compact, zero-dependency 3D math primitives for the custom Osaka City engine.
+// Compact, zero-dependency 3D math primitives for the custom CITY MAP engine.
 
 export const FrontSide = 0;
 export const BackSide = 1;

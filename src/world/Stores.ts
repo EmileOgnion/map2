@@ -4,7 +4,7 @@ import type { WorldData, StoreKind } from './WorldData';
 import type { City } from './City';
 
 /**
- * Chain-store shopfronts at their real locations (public/osaka/stores.json, baked from OpenStreetMap).
+ * Chain-store shopfronts at their real locations (public/maps/<id>/stores.json, baked from OpenStreetMap).
  * Each shop is fitted to the wall of the real building that faces the street: a painted frontage
  * (glazing, interior, fascia sign) with real depth for the fascia, canopy and projecting sign.
  */
@@ -642,7 +642,7 @@ export class Stores {
         x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]);
         z0 = Math.min(z0, p[i + 1]); z1 = Math.max(z1, p[i + 1]);
       }
-      if (x < x0 - 30 || x > x1 + 30 || z < z0 - 30 || z > z1 + 30 || bd.h > 200) return;
+      if (x < x0 - 30 || x > x1 + 30 || z < z0 - 30 || z > z1 + 30 || bd.h > 200 || city.raised.has(bd)) return; // no shop front on a building lifted over the track
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n, ax = p[i * 2], az = p[i * 2 + 1], ex = p[j * 2] - ax, ez = p[j * 2 + 1] - az;
         const len = Math.hypot(ex, ez), key = bi + ':' + i;
@@ -653,7 +653,7 @@ export class Stores {
         const nx = ez / len, nz = -ex / len; // outward for counter-clockwise footprints
         let score = Math.hypot(x - qx, z - qz) - width * 0.4;
         // the frontage must look onto a street and must not be buried in the neighbouring building
-        const road = city.nearestRoad(qx + nx * 2, qz + nz * 2, (e) => e.k <= 5, 16);
+        const road = city.nearestRoad(qx + nx * 2, qz + nz * 2, (e) => e.k <= 5 && !e.motorway, 16);
         if (!road || (road.x - qx) * nx + (road.z - qz) * nz < 0.5) score += 30;
         else score += road.dist * 0.3;
         let buried = false;

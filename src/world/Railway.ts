@@ -1,18 +1,28 @@
 import * as THREE from '../engine';
 import { mergeGeometries } from '../engine';
-import { strip } from './Footbridge';
 import type { WorldData } from './WorldData';
 import type { City } from './City';
 
 /**
- * The Osaka Loop Line through the map: two running lines traced from OpenStreetMap
- * (public/osaka/tracks.json, see tools/fetch_tracks.py), with ballasted track, the viaduct that
- * carries it over Shinsekai, and the Tennoji platforms. Trains (entities/Train.ts) run along `lines`.
- *
- * The elevation model has no viaducts in it and shows the road bridges over the cutting as humps,
- * so the rail level is rebuilt: it follows the floor of the cutting east of the plateau edge and
- * holds that level westwards, where the ground falls away and the line stands on its viaduct.
+ * The railway of the map cell, traced from the OpenStreetMap lines in map.json (tunnels are not in it):
+ * ballasted track with rails, on a viaduct where the ground drops away. Trains (entities/Train.ts) run along `lines`.
  */
+
+/** Quads between two rails of points, with u across and v along. `keep(i)` drops quads (openings at junctions). */
+function strip(a: THREE.Vector3[], b: THREE.Vector3[], v: number[], keep: (i: number) => boolean = () => true, u0 = 0, u1 = 1) {
+  const pos: number[] = [], uv: number[] = [];
+  for (let i = 0; i < a.length - 1; i++) {
+    if (!keep(i)) continue;
+    const q = [a[i], b[i], b[i + 1], a[i], b[i + 1], a[i + 1]], t = [u0, v[i], u1, v[i], u1, v[i + 1], u0, v[i], u1, v[i + 1], u0, v[i + 1]];
+    for (const p of q) pos.push(p.x, p.y, p.z);
+    uv.push(...t);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals(); // not indexed, so every facet is flat
+  return g;
+}
 
 const STEP = 4; // spacing of the samples along a line
 const RAIL = 0.34; // rail head above the formation
@@ -25,8 +35,8 @@ export class Line {
   /** Height of the rail head. */
   readonly y: number[] = [];
   readonly length: number;
-  /** Where the middle of a train stands at the Tennoji platform. */
-  stop = 0;
+  /** Where the middle of a train calls; no stations are mapped yet. */
+  stop = -Infinity;
 
   constructor(readonly name: string, pts: ArrayLike<number>) {
     const curve = new THREE.CatmullRomCurve3(Array.from({ length: pts.length / 2 }, (_v, i) => new THREE.Vector3(pts[i * 2], 0, pts[i * 2 + 1])), false, 'centripetal');
@@ -96,57 +106,88 @@ function concrete() {
     ctx.fillRect(0, 0, 256, 2);
   });
 }
-/** Platform surface: asphalt with the yellow tactile line and the white edge by the track (u = 0 at the edge). */
-function platformTop() {
-  return texture(256, 64, (ctx) => {
-    ctx.fillStyle = '#6b6b6d';
-    ctx.fillRect(0, 0, 256, 64);
-    for (let k = 0; k < 2500; k++) {
-      const v = 80 + Math.floor(rnd() * 60);
-      ctx.fillStyle = `rgba(${v},${v},${v},0.25)`;
-      ctx.fillRect(rnd() * 256, rnd() * 64, 2, 2);
+/** The mapped pieces of track joined end to end wherever one runs on straight into the next. */
+function chains(rails: Float32Array[]) {
+  const key = (x: number, z: number) => `${x.toFixed(1)},${z.toFixed(1)}`;
+  const ends = new Map<string, { i: number; last: boolean }[]>();
+  rails.forEach((r, i) => {
+    for (const last of [false, true]) {
+      const k = last ? key(r[r.length - 2], r[r.length - 1]) : key(r[0], r[1]);
+      if (!ends.has(k)) ends.set(k, []);
+      ends.get(k)!.push({ i, last });
     }
-    ctx.fillStyle = '#e9e7df';
-    ctx.fillRect(0, 0, 7, 64);
-    ctx.fillStyle = '#e2b200';
-    ctx.fillRect(36, 0, 20, 64);
   });
+  const used = new Set<number>(), out: number[][] = [];
+  // longest first, so main lines are followed before the sidings that branch off them
+  const order = rails.map((_r, i) => i).sort((a, b) => rails[b].length - rails[a].length);
+  for (const first of order) {
+    if (used.has(first)) continue;
+    used.add(first);
+    let pts = Array.from(rails[first]);
+    for (let turn = 0; turn < 2; turn++) {
+      for (;;) {
+        const n = pts.length, hx = pts[n - 2] - pts[n - 4], hz = pts[n - 1] - pts[n - 3], hl = Math.hypot(hx, hz) || 1;
+        let best: number[] | null = null, bi = -1, straight = 0.87; // no turn sharper than 30 degrees
+        for (const { i, last } of ends.get(key(pts[n - 2], pts[n - 1])) ?? []) {
+          if (used.has(i)) continue;
+          const r = Array.from(rails[i]);
+          if (last) {
+            const back: number[] = [];
+            for (let q = r.length - 2; q >= 0; q -= 2) back.push(r[q], r[q + 1]);
+            r.splice(0, r.length, ...back);
+          }
+          const dx = r[2] - r[0], dz = r[3] - r[1], c = (dx * hx + dz * hz) / ((Math.hypot(dx, dz) || 1) * hl);
+          if (c > straight) {
+            straight = c;
+            best = r;
+            bi = i;
+          }
+        }
+        if (!best) break;
+        used.add(bi);
+        pts = pts.concat(best.slice(2));
+      }
+      // now turn round and grow the other end (twice, so the chain keeps its mapped direction)
+      const back: number[] = [];
+      for (let q = pts.length - 2; q >= 0; q -= 2) back.push(pts[q], pts[q + 1]);
+      pts = back;
+    }
+    out.push(pts);
+  }
+  return out;
+}
+
+/**
+ * Where the lines run and how high. Separate from the drawing, because the buildings standing over the track
+ * have to know before they are put up.
+ */
+export function layLines(data: WorldData, ground: (x: number, z: number) => number): Line[] {
+  const lines = chains(data.rails)
+    .map((pts, i) => new Line(`線路 ${i + 1}`, pts))
+    .filter((l) => l.length >= 24);
+  // rail level: the ground, evened out; dips are filled (and carried on a viaduct), never dug into
+  for (const l of lines) {
+    const g = l.x.map((x, i) => ground(x, l.z[i]));
+    const smooth = (a: number[], r: number) => a.map((_v, i) => { const w = a.slice(Math.max(0, i - r), i + r + 1); return w.reduce((p, q) => p + q, 0) / w.length; });
+    let y = smooth(g, 12).map((v, i) => Math.max(v, g[i]));
+    y = smooth(y, 3).map((v, i) => Math.max(v, g[i]));
+    l.y.push(...y.map((v) => v + RAIL));
+  }
+  return lines;
 }
 
 export class Railway {
   readonly group = new THREE.Group();
-  readonly lines: Line[];
 
-  constructor(data: WorldData, private city: City) {
-    this.lines = data.tracks.map((t) => new Line(t.name, t.pts));
+  constructor(readonly lines: Line[], private city: City) {
     if (!this.lines.length) return;
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     const ground = (x: number, z: number) => city.groundHeight(x, z);
 
-    // ---- rail level
-    const floors = this.lines.map((l) => {
-      // the lowest ground within reach: that is the floor of the cutting, not the bridges over it
-      const g = l.x.map((x, i) => ground(x, l.z[i]));
-      return g.map((_v, i) => Math.min(...g.slice(Math.max(0, i - 22), i + 23)));
-    });
-    const cutting = floors.flatMap((f, k) => f.filter((_v, i) => this.lines[k].x[i] > 0 && this.lines[k].x[i] < 260)).sort((a, b) => a - b);
-    const level = cutting[Math.floor(cutting.length / 2)] ?? 0;
-    this.lines.forEach((l, k) => {
-      let y = floors[k].map((v) => Math.max(v, level));
-      for (let pass = 0; pass < 3; pass++) y = y.map((_v, i) => { const w = y.slice(Math.max(0, i - 8), i + 9); return w.reduce((a, b) => a + b, 0) / w.length; });
-      l.y.push(...y.map((v) => v + RAIL));
-      // the platform is where the line passes closest to the station
-      let best = Infinity;
-      l.x.forEach((x, i) => {
-        const d = Math.hypot(x - 470, l.z[i] - (k ? 300 : 272));
-        if (d < best) { best = d; l.stop = i * STEP; }
-      });
-    });
-
     // ---- geometry
-    const bed: THREE.BufferGeometry[] = [], steel: THREE.BufferGeometry[] = [], deck: THREE.BufferGeometry[] = [], plat: THREE.BufferGeometry[] = [], roof: THREE.BufferGeometry[] = [];
-    this.lines.forEach((l, k) => {
-      const n = l.x.length, other = this.lines[1 - k];
+    const bed: THREE.BufferGeometry[] = [], steel: THREE.BufferGeometry[] = [], deck: THREE.BufferGeometry[] = [];
+    this.lines.forEach((l) => {
+      const n = l.x.length;
       const nx: number[] = [], nz: number[] = [];
       for (let i = 0; i < n; i++) {
         const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), d = Math.hypot(l.x[b] - l.x[a], l.z[b] - l.z[a]) || 1;
@@ -187,25 +228,6 @@ export class Railway {
         }
       }
 
-      // Tennoji platform on the side away from the other line, with a canopy
-      const mid = Math.round(l.stop / STEP), from = Math.max(1, mid - 19), to = Math.min(n - 2, mid + 19);
-      let sgn = 1;
-      if (other) {
-        let d = Infinity, j = 0;
-        other.x.forEach((x, i) => { const q = Math.hypot(x - l.x[mid], other.z[i] - l.z[mid]); if (q < d) { d = q; j = i; } });
-        sgn = (other.x[j] - l.x[mid]) * nx[mid] + (other.z[j] - l.z[mid]) * nz[mid] > 0 ? -1 : 1;
-      }
-      const on = (i: number) => i >= from && i < to;
-      const edge = sgn * 1.62, back = sgn * 6.6, top = 0.92 - 0.0;
-      plat.push(strip(side(edge, top), side(back, top), l.x.map((_x, i) => (i * STEP) / 1.2), on));
-      deck.push(strip(side(edge, top), side(edge, -RAIL), metres, on), strip(side(back, top), side(back, -RAIL), metres, on));
-      roof.push(strip(side(sgn * 1.2, top + 3.5), side(sgn * 4.1, top + 3.9), metres, on), strip(side(sgn * 4.1, top + 3.9), side(sgn * 7.0, top + 3.5), metres, on));
-      for (let i = from + 1; i < to; i += 2) {
-        const x = l.x[i] + nx[i] * sgn * 4.1, z = l.z[i] + nz[i] * sgn * 4.1;
-        const post = new THREE.CylinderGeometry(0.12, 0.12, 3.9, 10).toNonIndexed();
-        post.translate(x, l.y[i] + top + 1.95, z);
-        steel.push(post);
-      }
     });
 
     const both = THREE.DoubleSide;
@@ -220,7 +242,5 @@ export class Railway {
     add(bed, new THREE.MeshStandardMaterial({ map: trackBed(), roughness: 0.95, side: both }), false);
     add(steel, new THREE.MeshStandardMaterial({ color: 0x8b8e92, roughness: 0.35, metalness: 0.85, side: both }), false);
     add(deck, new THREE.MeshStandardMaterial({ map: concrete(), roughness: 0.92, side: both }), true);
-    add(plat, new THREE.MeshStandardMaterial({ map: platformTop(), roughness: 0.85, side: both }), false);
-    add(roof, new THREE.MeshStandardMaterial({ color: 0x8a8e91, roughness: 0.7, metalness: 0.3, side: both }), true);
   }
 }
