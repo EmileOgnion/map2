@@ -5,11 +5,14 @@
  * Both the stretch and its ramps run in straight grades from end to end, not following the bumps of the ground
  * (which only shows through where it rises above the deck).
  *
+ * A bridge with only water under it is not raised: it runs low from bank to bank. Raised, it looks wrong and pulls
+ * the roads around it up.
+ *
  * A road bridge over an expressway is the exception: its ends are ordinary junctions, so it stays level with them,
  * and it is the expressway that goes down far enough to pass underneath.
  */
 import type { Edge, WorldData } from './WorldData';
-import { segmentT } from '../segment';
+import { contains, segmentT } from '../segment';
 
 const CLEARANCE = 5.5; // metres above the ground per layer
 const GRADE = 0.1; // how fast the deck rises from an end (hills under it add to the slope)
@@ -152,17 +155,68 @@ function overpasses(data: WorldData) {
   return { over, crossings };
 }
 
+/** Whether the segments a-b and c-d cross; meeting at an end does not count. */
+function cross(a: ArrayLike<number>, i: number, b: ArrayLike<number>, j: number) {
+  const ax = a[i + 2] - a[i], az = a[i + 3] - a[i + 1], bx = b[j + 2] - b[j], bz = b[j + 3] - b[j + 1];
+  const det = ax * bz - az * bx;
+  if (Math.abs(det) < 1e-6) return false;
+  const t = ((b[j] - a[i]) * bz - (b[j + 1] - a[i + 1]) * bx) / det, u = ((b[j] - a[i]) * az - (b[j + 1] - a[i + 1]) * ax) / det;
+  return t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999;
+}
+
+/**
+ * The car bridges over water and nothing but water (no lower road and no railway crosses them), which stay low. A
+ * bridge of several pieces is judged as a whole. One over dry land is raised as designated (it may have been set by
+ * hand in the editor).
+ */
+function waterBridges(data: WorldData) {
+  const low = new Set<Edge>(), seen = new Set<Edge>();
+  for (const first of data.edges) {
+    if (!first.car || !first.bridge || seen.has(first)) continue;
+    const group = [first];
+    seen.add(first);
+    for (const e of group) // grows while it is walked
+      for (const n of [e.a, e.b])
+        for (const id of data.adj[n]) {
+          const o = data.edges[id];
+          if (o.car && o.bridge && !seen.has(o)) {
+            seen.add(o);
+            group.push(o);
+          }
+        }
+    let wet = false, over = false;
+    for (const e of group) {
+      const p = e.pts;
+      for (let i = 0; i + 2 < p.length && !over; i += 2) {
+        const parts = Math.max(1, Math.ceil(Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) / STEP));
+        for (let k = 0; k <= parts && !wet; k++) {
+          const x = p[i] + ((p[i + 2] - p[i]) * k) / parts, z = p[i + 1] + ((p[i + 3] - p[i + 1]) * k) / parts;
+          wet = data.water.some((q) => contains(q, x, z)) && !data.bare.some((q) => contains(q, x, z));
+        }
+        const under = (q: Float32Array) => {
+          for (let j = 0; j + 2 < q.length; j += 2) if (cross(p, i, q, j)) return true;
+          return false;
+        };
+        over = data.rails.some(under) || data.edges.some((o) => o.car && o.bridge < e.bridge && under(o.pts));
+      }
+    }
+    if (wet && !over) for (const e of group) low.add(e);
+  }
+  return low;
+}
+
 export function buildDecks(data: WorldData, ground: (x: number, z: number) => number) {
   // a short gap between two elevated stretches would only make a dip: raise it too
   for (const [n, e] of ends(data)) {
     const gap = onward(data, e, n, JOIN);
     if (gap.end >= 0) for (const s of gap.path) s.e.bridge = e.bridge;
   }
+  const low = waterBridges(data);
   const { over, crossings } = overpasses(data);
   // the roads that will climb up to each end
   const ramps = new Map<number, ReturnType<typeof onward> & { layer: number; from: Edge }>();
   for (const [n, e] of ends(data)) {
-    if (over.has(e)) continue;
+    if (over.has(e) || low.has(e)) continue;
     const r = onward(data, e, n, (CLEARANCE * e.bridge) / GRADE);
     if (r.path.length) ramps.set(n, { ...r, layer: e.bridge, from: e });
   }
@@ -176,7 +230,7 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
   const clear = new Map<number, number>(), far = new Map<number, number>(), level = new Map<number, number>();
   const anchors = new Set<number>(); // where an elevated stretch ends on an ordinary road, so sits on the ground
   for (const [n, es] of links) {
-    clear.set(n, CLEARANCE * Math.max(...es.map((e) => (over.has(e) ? 0 : e.bridge))));
+    clear.set(n, CLEARANCE * Math.max(...es.map((e) => (over.has(e) || low.has(e) ? 0 : e.bridge))));
     // side streets along the way pass underneath: only the end of the stretch comes down to meet them
     // (a road comes down onto a road; a footbridge may also come down onto a path)
     const car = es.some((e) => e.car);

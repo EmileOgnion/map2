@@ -8,7 +8,7 @@
  */
 import * as THREE from '../engine';
 import type { WorldData } from './WorldData';
-import { segmentT } from '../segment';
+import { contains, segmentT } from '../segment';
 
 const ABOVE = 0.3; // metres of water over the lowest ground nearby
 const REACH = 5; // how far "nearby" goes, in survey cells
@@ -23,25 +23,6 @@ function crossings(p: Float32Array, z: number) {
   for (let i = 0, k = p.length - 2; i < p.length; k = i, i += 2)
     if (p[i + 1] > z !== p[k + 1] > z) out.push(p[i] + ((z - p[i + 1]) / (p[k + 1] - p[i + 1])) * (p[k] - p[i]));
   return out.sort((a, b) => a - b);
-}
-
-const boxes = new WeakMap<Float32Array, [number, number, number, number]>(); // x0, z0, x1, z1 of each outline
-
-/** Whether (x, z) is within the outline. Asked for every survey point, so it rules out most by the box first. */
-function contains(p: Float32Array, x: number, z: number) {
-  let box = boxes.get(p);
-  if (!box) {
-    box = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < p.length; i += 2) {
-      box = [Math.min(box[0], p[i]), Math.min(box[1], p[i + 1]), Math.max(box[2], p[i]), Math.max(box[3], p[i + 1])];
-    }
-    boxes.set(p, box);
-  }
-  if (x < box[0] || z < box[1] || x > box[2] || z > box[3]) return false;
-  let odd = false;
-  for (let i = 0, k = p.length - 2; i < p.length; k = i, i += 2)
-    if (p[i + 1] > z !== p[k + 1] > z && p[i] + ((z - p[i + 1]) / (p[k + 1] - p[i + 1])) * (p[k] - p[i]) < x) odd = !odd;
-  return odd;
 }
 
 /** The z of every place where the two outlines cross. */

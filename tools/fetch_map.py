@@ -409,65 +409,7 @@ def read_roads(ways, nodes):
         road_ways.append((ids, cls, round(width, 1), car, ai, oneway, bridge, t.get('name', '')))
         for k, n in enumerate(ids):
             use[n] = use.get(n, 0) + (2 if k in (0, len(ids) - 1) else 1)
-    return ground_low_bridges(road_ways, ways, nodes), use
-
-
-def level(tags):
-    """The OpenStreetMap layer a way is on; a bridge with none given is above the ground."""
-    try:
-        return int(tags.get('layer', 1 if tags.get('bridge', 'no') != 'no' else 0))
-    except ValueError:
-        return 0
-
-
-def ground_low_bridges(road_ways, ways, nodes):
-    """
-    Only a bridge that carries its road over another road or a railway is raised. One over water alone stays
-    at the height of the ground: raised, it looks wrong. A bridge made of several ways is judged as a whole.
-    """
-    below = []  # (node ids, layer) of what a bridge can pass over
-    for w in ways.values():
-        t = w.get('tags', {})
-        car = t.get('highway') in ROAD_CLASS and ROAD_CLASS[t['highway']][2]
-        rail = t.get('railway') in ('rail', 'subway', 'tram', 'light_rail') and t.get('tunnel') != 'yes'
-        if car or rail:
-            below.append(([n for n in w['nodes'] if n in nodes], level(t)))
-    grid = {}  # 50 m squares -> the segments there
-    for ids, layer in below:
-        for a, b in zip(ids, ids[1:]):
-            (ax, az), (bx, bz) = nodes[a], nodes[b]
-            for i in range(int(min(ax, bx) // 50), int(max(ax, bx) // 50) + 1):
-                for j in range(int(min(az, bz) // 50), int(max(az, bz) // 50) + 1):
-                    grid.setdefault((i, j), []).append((a, b, layer))
-
-    def over_something(ids, layer):
-        for a, b in zip(ids, ids[1:]):
-            (ax, az), (bx, bz) = nodes[a], nodes[b]
-            for i in range(int(min(ax, bx) // 50), int(max(ax, bx) // 50) + 1):
-                for j in range(int(min(az, bz) // 50), int(max(az, bz) // 50) + 1):
-                    for c, d, lower in grid.get((i, j), []):
-                        if lower >= layer or c in (a, b) or d in (a, b):  # not under it, or a junction
-                            continue
-                        (cx, cz), (dx, dz) = nodes[c], nodes[d]
-                        side = lambda px, pz, qx, qz, rx, rz: (qx - px) * (rz - pz) - (qz - pz) * (rx - px)
-                        if side(ax, az, bx, bz, cx, cz) * side(ax, az, bx, bz, dx, dz) <= 0 \
-                                and side(cx, cz, dx, dz, ax, az) * side(cx, cz, dx, dz, bx, bz) <= 0:
-                            return True
-        return False
-
-    parent = {}  # the bridge ways joined end to end
-
-    def find(n):
-        while parent.setdefault(n, n) != n:
-            parent[n] = n = parent[parent[n]]
-        return n
-
-    bridges = [r for r in road_ways if r[6] and r[0]]
-    for r in bridges:
-        for n in r[0]:
-            parent[find(n)] = find(r[0][0])
-    raised = {find(r[0][0]) for r in bridges if over_something(r[0], r[6])}
-    return [r if not r[6] or not r[0] or find(r[0][0]) in raised else r[:6] + (0,) + r[7:] for r in road_ways]
+    return road_ways, use
 
 
 def split(ids, use):
