@@ -223,6 +223,8 @@ export class Game {
         heading: this.heli?.heading ?? car?.heading ?? p.heading,
         mode: this.heli ? 'air' : car ? 'car' : 'foot',
         kind: car?.kind ?? '',
+        time: this.env.time,
+        weather: this.env.weather,
       },
       () => {
         this.edgeAsked = false;

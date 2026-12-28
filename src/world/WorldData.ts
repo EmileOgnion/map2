@@ -40,7 +40,8 @@ export interface WorldData {
   /** Pieces of railway track as mapped (no tunnels). */
   rails: Float32Array[];
   /** Chain stores at their mapped positions (see tools/fetch_stores.py). */
-  stores: { kind: StoreKind; x: number; z: number; name: string }[];
+  /** face: compass degrees the frontage should look (0 = north, 90 = east), set in the editor; otherwise chosen from the roads. */
+  stores: { kind: StoreKind; x: number; z: number; name: string; face?: number }[];
   ground: HTMLImageElement;
   far: HTMLImageElement;
 }
@@ -87,7 +88,7 @@ export async function loadWorld(): Promise<WorldData> {
     bare: (raw.bare ?? []).map(dm),
     trees: dm(raw.trees),
     rails: (raw.rails ?? []).map(dm),
-    stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] })),
+    stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3], face: s[4] })),
     ground, far,
   };
 }

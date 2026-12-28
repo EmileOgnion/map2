@@ -30,6 +30,7 @@ BRANDS = {
     'ローソンストア100': 'lawson100', 'lawsonstore100': 'lawson100',
     'ローソン': 'lawson', 'lawson': 'lawson',
     'デイリーヤマザキ': 'daily', 'dailyyamazaki': 'daily',
+    'ミニストップ': 'ministop', 'ministop': 'ministop',
     'モスバーガー': 'mos',
     # rice bowls, set meals, noodles
     '吉野家': 'yoshinoya', '松屋': 'matsuya', 'なか卯': 'nakau', 'やよい軒': 'yayoi', '丸亀製麺': 'marugame',
@@ -43,6 +44,8 @@ BRANDS = {
     # banks and the post office
     '三菱ufj銀行': 'mufg', 'りそな銀行': 'resona', 'みずほ銀行': 'mizuho', '三井住友銀行': 'smbc', '関西みらい銀行': 'kansaimirai',
     '日本郵便': 'post', '郵便局': 'post',
+    # car goods
+    'イエローハット': 'yellowhat', 'yellowhat': 'yellowhat', 'オートバックス': 'autobacs', 'autobacs': 'autobacs',
 }
 # things that carry a brand name without being a shopfront
 NOT_A_SHOP = {'atm', 'parking', 'parking_space', 'parking_entrance', 'bicycle_rental', 'bicycle_parking', 'vending_machine'}

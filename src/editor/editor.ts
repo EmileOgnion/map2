@@ -19,7 +19,7 @@ savedMaps().then((maps) => maps.length || location.replace('./'));
 type Layer = 'building' | 'green' | 'water' | 'bare' | 'store' | 'road' | 'model';
 type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'detach' | 'lanes' | Layer;
 interface Poly { pts: number[]; h?: number } // x,z pairs; h only on buildings
-interface Store { x: number; z: number; kind: string; name: string }
+interface Store { x: number; z: number; kind: string; name: string; face?: number }
 /**
  * A road segment between two nodes. It can be cut in two and made elevated (up = OSM layer, 0 on the ground);
  * `raw` is the rest of its map.json entry, carried through unchanged.
@@ -32,7 +32,7 @@ interface Op { layer: Layer; index: number; before: Item | null; after: Item | n
 const MIN_HEIGHT = 2, MAX_HEIGHT = 200; // metres; above 200 the game draws a glass tower instead
 const STORE_KINDS: [string, string][] = [
   ['famima', 'ファミリーマート'], ['seven', 'セブン-イレブン'], ['lawson', 'ローソン'], ['lawson100', 'ローソンストア100'],
-  ['daily', 'デイリーヤマザキ'], ['mcd', 'マクドナルド'], ['mos', 'モスバーガー'], ['yoshinoya', '吉野家'], ['matsuya', '松屋'],
+  ['daily', 'デイリーヤマザキ'], ['ministop', 'ミニストップ'], ['mcd','マクドナルド'], ['mos', 'モスバーガー'], ['yoshinoya', '吉野家'], ['matsuya', '松屋'],
   ['nakau', 'なか卯'], ['yayoi', 'やよい軒'], ['marugame', '丸亀製麺'], ['ohsho', '餃子の王将'], ['osakaohsho', '大阪王将'],
   ['tenichi', '天下一品'], ['ippudo', '一風堂'], ['daruma', '串かつだるま'], ['donkey', 'びっくりドンキー'],
   ['starbucks', 'スターバックス'], ['doutor', 'ドトール'], ['tullys', 'タリーズ'], ['stmarc', 'サンマルクカフェ'],
@@ -40,6 +40,7 @@ const STORE_KINDS: [string, string][] = [
   ['cocokara', 'ココカラファイン'], ['matsukiyo', 'マツモトキヨシ'], ['kokumin', 'コクミン'], ['daikoku', 'ダイコクドラッグ'],
   ['mufg', '三菱UFJ銀行'], ['resona', 'りそな銀行'], ['mizuho', 'みずほ銀行'], ['smbc', '三井住友銀行'],
   ['kansaimirai', '関西みらい銀行'], ['post', '郵便局'],
+  ['yellowhat', 'イエローハット'], ['autobacs', 'オートバックス'],
 ];
 const kindName = (k: string) => STORE_KINDS.find(([id]) => id === k)?.[1] ?? k;
 
@@ -48,6 +49,9 @@ const canvas = $<HTMLCanvasElement>('view');
 const ctx = canvas.getContext('2d')!;
 const kindSelect = $<HTMLSelectElement>('kind');
 for (const [id, name] of STORE_KINDS) kindSelect.add(new Option(name, id));
+const faceSelect = $<HTMLSelectElement>('face');
+let newFace = ''; // '' = let the game choose from the roads
+let newKind = kindSelect.value;
 // choosing another map is another page load, so unsaved changes get the usual warning
 $('japan').textContent = `マップ選択（今: ${CELL_NAME}）`;
 $('japan').onclick = () => openJapanPicker((p) => (location.href = cellUrl(p.id, p.name)));
@@ -522,15 +526,29 @@ function draw() {
     ctx.font = '12px "Yu Gothic UI", Meiryo, sans-serif';
     for (const s of items.store as Store[]) {
       const [x, y] = toScreen(s.x, s.z);
+      if (s.face !== undefined) {
+        const a = (s.face * Math.PI) / 180, ux = Math.sin(a), uy = -Math.cos(a);
+        ctx.strokeStyle = '#ff5aa5';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + ux * 18, y + uy * 18);
+        ctx.moveTo(x + ux * 11 - uy * 5, y + uy * 11 + ux * 5);
+        ctx.lineTo(x + ux * 18, y + uy * 18);
+        ctx.lineTo(x + ux * 11 + uy * 5, y + uy * 11 - ux * 5);
+        ctx.stroke();
+      }
       ctx.fillStyle = '#ff5aa5';
       ctx.beginPath();
       ctx.arc(x, y, 6, 0, Math.PI * 2);
       ctx.fill();
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#000';
-      ctx.strokeText(kindName(s.kind), x + 9, y + 4);
+      // past the arrow when it points at the name
+      const tx = x + (s.face !== undefined && Math.sin((s.face * Math.PI) / 180) > 0.5 ? 23 : 9);
+      ctx.strokeText(kindName(s.kind), tx, y + 4);
       ctx.fillStyle = '#fff';
-      ctx.fillText(kindName(s.kind), x + 9, y + 4);
+      ctx.fillText(kindName(s.kind), tx, y + 4);
     }
   }
 
@@ -620,6 +638,12 @@ function refresh() {
   const building = selected?.layer === 'building' ? (items.building[selected.index] as Poly) : null;
   $('height-row').hidden = !building && mode !== 'building';
   heightInput.value = String(building ? building.h : newHeight);
+  // the ringed store: picked in select mode, or the one just placed
+  const store = selected?.layer === 'store' ? (items.store[selected.index] as Store) : null;
+  $('face-row').hidden = !store && mode !== 'store';
+  // while placing, the kind list stays on what the next store will be
+  kindSelect.value = store && mode === 'select' ? store.kind : newKind;
+  faceSelect.value = store ? String(store.face ?? '') : newFace;
   const model = selected?.layer === 'model' ? (items.model[selected.index] as Placed) : null;
   $('model-row').hidden = !model && mode !== 'model';
   rotInput.value = String(model ? model.rot ?? 0 : newRot);
@@ -725,7 +749,7 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   if (mode === 'store') {
     const kind = kindSelect.value;
-    commit('store', items.store.length, null, { kind, x: round(x), z: round(z), name: '' });
+    commit('store', items.store.length, null, { kind, x: round(x), z: round(z), name: '', ...(newFace ? { face: Number(newFace) } : {}) });
     return;
   }
   if (mode === 'model' && pick(x, z)?.layer !== 'model') {
@@ -900,6 +924,23 @@ const reshape = (field: 'rot' | 'width', value: number) => {
     if (before[field] !== value) return commit('model', selected.index, before, { ...before, [field]: value });
   }
   refresh();
+};
+kindSelect.onchange = () => {
+  const kind = kindSelect.value;
+  kindSelect.blur();
+  if (mode !== 'select' || selected?.layer !== 'store') return void (newKind = kind);
+  const before = items.store[selected.index] as Store;
+  // the branch name belonged to the old chain
+  if (before.kind !== kind) commit('store', selected.index, before, { ...before, kind, name: '' });
+};
+faceSelect.onchange = () => {
+  const value = faceSelect.value;
+  faceSelect.blur(); // or the shortcut keys would go to the list
+  // turning a picked store leaves alone what the next one will get
+  if (mode === 'store') newFace = value;
+  if (selected?.layer !== 'store') return;
+  const before = items.store[selected.index] as Store, { face, ...rest } = before;
+  if (String(face ?? '') !== value) commit('store', selected.index, before, value ? { ...rest, face: Number(value) } : rest);
 };
 rotInput.onchange = () => {
   const typed = Number(rotInput.value);
@@ -1099,7 +1140,7 @@ async function save() {
     green: (items.green as Poly[]).map((g) => ten(g.pts)),
     water: (items.water as Poly[]).map((g) => ten(g.pts)),
     bare: (items.bare as Poly[]).map((g) => ten(g.pts)),
-    stores: (items.store as Store[]).map((s) => [s.kind, s.x, s.z, s.name]),
+    stores: (items.store as Store[]).map((s) => [s.kind, s.x, s.z, s.name, ...(s.face === undefined ? [] : [s.face])]),
     nodes: ten(nodeList),
     models: items.model,
     edges: roads.map((r) => [id(r.a), id(r.b), ...r.raw, ten(r.pts), r.up, ...(r.lanes ? [r.lanes] : [])]),
@@ -1139,7 +1180,7 @@ async function load() {
   items.green = map.green.map((g: number[]) => ({ pts: metres(g) }));
   items.water = (map.water ?? []).map((g: number[]) => ({ pts: metres(g) }));
   items.bare = (map.bare ?? []).map((g: number[]) => ({ pts: metres(g) }));
-  items.store = stores.map((s: any[]) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] ?? '' }));
+  items.store = stores.map((s: any[]) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] ?? '', ...(s[4] === undefined ? {} : { face: s[4] }) }));
   items.model = await fetch('/' + cellDir() + 'models.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => []);
   await listModels();
   photo.onload = () => draw();

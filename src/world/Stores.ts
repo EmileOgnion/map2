@@ -301,7 +301,55 @@ function convenience(fascia: (p: Painter, w: number) => void, wall: (p: Painter,
   };
 }
 
+/** Tyres stacked outside a car-goods shop, against the glass on both sides of the door. */
+function tyres(p: Painter, w: number) {
+  for (const x of [0.9, 1.65, w - 1.65, w - 0.9])
+    for (let k = 0; k < 3; k++) {
+      p.rect(x - 0.33, 0.02 + k * 0.25, 0.66, 0.23, '#1b1c1e', 0.2);
+      p.rect(x - 0.27, 0.11 + k * 0.25, 0.54, 0.05, '#3a3c40', 0.2);
+    }
+}
+
 const SPECS: Record<string, Spec> = {
+  yellowhat: {
+    ...convenience(
+      (p, w) => {
+        tyres(p, w);
+        p.rect(0, GLASS, w, 1.1, p.grad(GLASS, CONV_H, '#f7c600', '#ffdd00'), 1);
+        p.rect(0, GLASS + 0.08, w, 0.12, '#1d2088', 1);
+        const cx = w / 2, tw = Math.min(5, w * 0.7);
+        p.text('イエローハット', cx, GLASS + 0.66, 0.52, '#1a1a1a', `900 #px ${JP}`, tw);
+      },
+      (p, w) => masonry(p, 0, 0, w, GLASS, '#e7e7e4', '#bcbcb8', 0.6, 0.3),
+      ['#f7c600', '#1d2088'],
+      (p, x) => {
+        p.rect(x, CONV_H - 1.3, 1.0, 1.3, '#ffdd00', 1);
+        p.rect(x, CONV_H - 1.3, 1.0, 0.16, '#1d2088', 1);
+        p.text('Yellow', x + 0.5, CONV_H - 0.42, 0.3, '#1a1a1a', `900 italic #px ${SANS}`, 0.88);
+        p.text('Hat', x + 0.5, CONV_H - 0.8, 0.36, '#1a1a1a', `900 italic #px ${SANS}`, 0.88);
+      },
+    ),
+    maxWidth: 16,
+  },
+  autobacs: {
+    ...convenience(
+      (p, w) => {
+        tyres(p, w);
+        p.rect(0, GLASS, w, 1.1, p.grad(GLASS, CONV_H, '#e96d00', '#f58500'), 1);
+        p.rect(0, GLASS + 0.08, w, 0.08, '#ffffff', 1);
+        const cx = w / 2, tw = Math.min(5, w * 0.7);
+        p.text('AUTOBACS', cx, GLASS + 0.66, 0.56, '#ffffff', `900 italic #px ${SANS}`, tw);
+      },
+      (p, w) => masonry(p, 0, 0, w, GLASS, '#d9d9d6', '#aeaeaa', 0.6, 0.3),
+      ['#f08300', '#ffffff'],
+      (p, x) => {
+        p.rect(x, CONV_H - 1.3, 1.0, 1.3, '#f08300', 1);
+        p.text('AUTO', x + 0.5, CONV_H - 0.44, 0.3, '#ffffff', `900 italic #px ${SANS}`, 0.88);
+        p.text('BACS', x + 0.5, CONV_H - 0.84, 0.3, '#ffffff', `900 italic #px ${SANS}`, 0.88);
+      },
+    ),
+    maxWidth: 16,
+  },
   famima: convenience(
     (p, w) => {
       p.rect(0, GLASS, w, 1.1, p.grad(GLASS, CONV_H, '#eef0f1', '#ffffff'), 1);
@@ -361,6 +409,23 @@ const SPECS: Record<string, Spec> = {
       p.text('LAWSON', x + 0.5, CONV_H - 0.36, 0.19, '#ffffff', `700 #px Georgia, serif`, 0.84);
       p.text('STORE', x + 0.5, CONV_H - 0.62, 0.17, '#ffffff', `700 #px Georgia, serif`, 0.7);
       p.text('100', x + 0.5, CONV_H - 0.98, 0.36, '#ffe100', `900 italic #px ${SANS}`, 0.8);
+    },
+  ),
+  ministop: convenience(
+    (p, w) => {
+      p.rect(0, GLASS, w, 1.1, p.grad(GLASS, CONV_H, '#eef0f1', '#ffffff'), 1);
+      p.rect(0, GLASS + 0.3, w, 0.68, p.grad(GLASS + 0.3, GLASS + 0.98, '#003f8e', '#0b55ac'), 1);
+      p.rect(0, GLASS + 0.14, w, 0.16, '#ffd500', 1);
+      const cx = w / 2, tw = Math.min(3.4, w * 0.6);
+      p.text('MINI STOP', cx, GLASS + 0.64, 0.46, '#ffffff', `900 italic #px ${SANS}`, tw);
+    },
+    (p, w) => masonry(p, 0, 0, w, GLASS, '#e6e1d3', '#bbb5a4', 0.3, 0.12),
+    ['#003f8e', '#ffd500'],
+    (p, x) => {
+      p.rect(x, CONV_H - 1.3, 1.0, 1.3, '#003f8e', 1);
+      p.rect(x, CONV_H - 1.3, 1.0, 0.24, '#ffd500', 1);
+      p.text('MINI', x + 0.5, CONV_H - 0.34, 0.33, '#ffffff', `900 italic #px ${SANS}`, 0.86);
+      p.text('STOP', x + 0.5, CONV_H - 0.74, 0.33, '#ffd500', `900 italic #px ${SANS}`, 0.86);
     },
   ),
   seven: convenience(
@@ -586,10 +651,11 @@ export class Stores {
   constructor(data: WorldData, city: City) {
     const used = new Set<string>();
     const batches = new Map<string, { kind: StoreKind; width: number; mesh: Mesher }>();
-    for (const s of data.stores) {
+    // shops with a chosen direction take their walls first
+    for (const s of [...data.stores].sort((a, b) => Number(a.face === undefined) - Number(b.face === undefined))) {
       const spec = SPECS[s.kind];
       if (!spec) continue; // a chain baked into the data that this build cannot draw
-      const site = this.fit(data, city, s.x, s.z, spec, used);
+      const site = this.fit(data, city, s.x, s.z, spec, used, s.face);
       if (!site) continue;
       // one painting per chain where it can be cropped, otherwise one per chain and width
       const width = spec.fixed ?? site.width, key = s.kind + (spec.fixed ? '' : site.width);
@@ -631,8 +697,12 @@ export class Stores {
     for (const m of this.mats) m.emissiveIntensity = 0.12 + n * 0.55; // white fascias would bloom out their lettering if driven harder
   }
 
-  /** Choose the wall for a shop mapped at (x, z): the nearest wall of the nearest building that looks onto a street. */
-  private fit(data: WorldData, city: City, x: number, z: number, spec: Spec, used: Set<string>): Site | null {
+  /**
+   * Choose the wall for a shop mapped at (x, z): the nearest wall of the nearest building that looks onto a street,
+   * or, with `face`, the nearest wall that looks that way, street or not.
+   */
+  private fit(data: WorldData, city: City, x: number, z: number, spec: Spec, used: Set<string>, face?: number): Site | null {
+    const turn = face === undefined ? null : [Math.sin((face * Math.PI) / 180), -Math.cos((face * Math.PI) / 180)];
     const pick: { site: Site | null; key: string } = { site: null, key: '' };
     let bestScore = 40;
     data.buildings.forEach((bd, bi) => {
@@ -653,9 +723,13 @@ export class Stores {
         const nx = ez / len, nz = -ex / len; // outward for counter-clockwise footprints
         let score = Math.hypot(x - qx, z - qz) - width * 0.4;
         // the frontage must look onto a street and must not be buried in the neighbouring building
-        const road = city.nearestRoad(qx + nx * 2, qz + nz * 2, (e) => e.k <= 5 && !e.motorway, 16);
-        if (!road || (road.x - qx) * nx + (road.z - qz) * nz < 0.5) score += 30;
-        else score += road.dist * 0.3;
+        if (turn) {
+          if (nx * turn[0] + nz * turn[1] < 0.7) continue; // more than 45 degrees off the chosen direction
+        } else {
+          const road = city.nearestRoad(qx + nx * 2, qz + nz * 2, (e) => e.k <= 5 && !e.motorway, 16);
+          if (!road || (road.x - qx) * nx + (road.z - qz) * nz < 0.5) score += 30;
+          else score += road.dist * 0.3;
+        }
         let buried = false;
         for (const s of [-0.4, 0, 0.4]) if (city.collision.pointBlocked(qx + nx * 1.3 + (ex / len) * width * s, 0, qz + nz * 1.3 + (ez / len) * width * s, 0.2)) buried = true;
         if (buried || score >= bestScore) continue;

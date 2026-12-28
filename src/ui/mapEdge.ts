@@ -14,6 +14,8 @@ export interface AtEdge {
   heading: number;
   mode: 'foot' | 'car' | 'air';
   kind: string; // of the car, if in one
+  time: number; // hours
+  weather: string;
 }
 
 const M_LAT = 110920;
@@ -49,7 +51,7 @@ async function nextMap(at: AtEdge) {
 function arrival(at: AtEdge, map: Place, lat: number, lon: number) {
   const u = new URL(cellUrl(map.id, map.name));
   const x = (lon - map.lon) * mLon(map.lat), z = -(lat - map.lat) * M_LAT;
-  u.searchParams.set('enter', [x.toFixed(1), z.toFixed(1), at.heading.toFixed(3), at.mode, at.kind].join(','));
+  u.searchParams.set('enter', [x.toFixed(1), z.toFixed(1), at.heading.toFixed(3), at.mode, at.kind, at.time.toFixed(3), at.weather].join(','));
   return u.toString();
 }
 

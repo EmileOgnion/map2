@@ -12,7 +12,7 @@ const ui = document.getElementById('ui') as HTMLElement;
 // ?shot=x,z,span: take one picture for the map editor, which has this page in a hidden frame
 const shot = new URLSearchParams(location.search).get('shot')?.split(',').map(Number);
 const forShot = shot?.length === 3 && shot.every(Number.isFinite);
-// ?enter=x,z,heading,mode,kind: driven (or walked, or flown) in from the map next door, so no title screen
+// ?enter=x,z,heading,mode,kind,time,weather: driven (or walked, or flown) in from the map next door, so no title screen
 const enter = new URLSearchParams(location.search).get('enter')?.split(',');
 
 function load() {
@@ -34,6 +34,7 @@ function load() {
         if (enter) {
           const [x, z, heading] = enter.map(Number);
           if ([x, z, heading].every(Number.isFinite)) game.enterAt(x, z, heading, enter[3] ?? 'foot', enter[4] ?? '');
+          if (enter.length > 6) game.env.carryOver(Number(enter[5]), enter[6]);
           // a reload from here on starts at the title again
           const u = new URL(location.href);
           u.searchParams.delete('enter');

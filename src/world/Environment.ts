@@ -161,6 +161,16 @@ export class Environment {
     this.weatherTimer = 120 + Math.random() * 180;
   }
 
+  /** Carry on with the hour and the sky of the map the player came from, already settled rather than fading in. */
+  carryOver(time: number, weather: string) {
+    if (Number.isFinite(time)) this.time = ((time % 24) + 24) % 24;
+    if (!(weather in WEATHER_LABEL)) return;
+    this.setWeather(weather as Weather);
+    this.overcast = weather === 'clear' ? 0 : weather === 'cloudy' ? 0.7 : 1;
+    this.rain = weather === 'rain' ? 1 : 0;
+    this.fogAmt = weather === 'fog' ? 1 : weather === 'rain' ? 0.35 : 0;
+  }
+
   get clock() {
     const h = Math.floor(this.time), m = Math.floor((this.time - h) * 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
