@@ -12,6 +12,7 @@ import { laneWidth } from '../world/lanes';
 import { savedMaps } from '../world/saved';
 import { modelViewer } from './modelViewer';
 import type { Placed } from '../world/Models';
+import { segmentT } from '../segment';
 
 // with no map at all, the game's first screen is where one is got
 savedMaps().then((maps) => maps.length || location.replace('./'));
@@ -166,7 +167,7 @@ function cutPoint(k: number, x: number, z: number) {
   let best = { i: 0, x: 0, z: 0, d: Infinity, along: 0 }, run = 0;
   for (let i = 0; i < p.length - 2; i += 2) {
     const sx = p[i + 2] - p[i], sz = p[i + 3] - p[i + 1], len = Math.hypot(sx, sz);
-    const t = Math.max(0, Math.min(1, ((x - p[i]) * sx + (z - p[i + 1]) * sz) / (len * len || 1)));
+    const t = segmentT(x, z, p[i], p[i + 1], sx, sz);
     const qx = p[i] + sx * t, qz = p[i + 1] + sz * t, d = Math.hypot(qx - x, qz - z);
     if (d < best.d) best = { i, x: round(qx), z: round(qz), d, along: run + len * t };
     run += len;
@@ -294,7 +295,7 @@ function roadAt(x: number, z: number, car?: boolean) {
     const p = r.pts, reach = Math.max(r.w / 2, 7 / view.scale);
     for (let i = 0; i < p.length - 2; i += 2) {
       const sx = p[i + 2] - p[i], sz = p[i + 3] - p[i + 1];
-      const t = Math.max(0, Math.min(1, ((x - p[i]) * sx + (z - p[i + 1]) * sz) / (sx * sx + sz * sz || 1)));
+      const t = segmentT(x, z, p[i], p[i + 1], sx, sz);
       const d = Math.hypot(p[i] + sx * t - x, p[i + 1] + sz * t - z);
       if (d < reach && d < bd) {
         best = k;
@@ -823,7 +824,7 @@ canvas.addEventListener('dblclick', (e) => {
   const { layer, index } = selected, before = items[layer][index] as Poly, p = before.pts;
   for (let i = 0; i < p.length; i += 2) {
     const j = (i + 2) % p.length, sx = p[j] - p[i], sz = p[j + 1] - p[i + 1];
-    const t = Math.max(0, Math.min(1, ((x - p[i]) * sx + (z - p[i + 1]) * sz) / (sx * sx + sz * sz || 1)));
+    const t = segmentT(x, z, p[i], p[i + 1], sx, sz);
     if (Math.hypot(p[i] + sx * t - x, p[i + 1] + sz * t - z) < 6 / view.scale && t > 0.05 && t < 0.95) {
       const pts = [...p.slice(0, i + 2), round(x), round(z), ...p.slice(i + 2)];
       return commit(layer, index, before, { ...before, pts });

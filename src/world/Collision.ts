@@ -1,4 +1,6 @@
 /** Static world collision: extruded polygons (building footprints, props) in a uniform spatial hash. */
+import { segmentT } from '../segment';
+
 export interface Box {
   x0: number;
   z0: number;
@@ -87,7 +89,7 @@ export class CollisionWorld {
               const ex = a[i] - a[j], ez = a[i + 1] - a[j + 1];
               const len2 = ex * ex + ez * ez;
               if (len2 < 1e-6) continue;
-              const t = Math.max(0, Math.min(1, ((p.x - a[j]) * ex + (p.z - a[j + 1]) * ez) / len2));
+              const t = segmentT(p.x, p.z, a[j], a[j + 1], ex, ez);
               const qx = a[j] + ex * t, qz = a[j + 1] + ez * t;
               const d2 = (p.x - qx) ** 2 + (p.z - qz) ** 2;
               if (d2 < best) {
@@ -108,7 +110,7 @@ export class CollisionWorld {
             const ex = a[i] - a[j], ez = a[i + 1] - a[j + 1];
             const len2 = ex * ex + ez * ez;
             if (len2 < 1e-6) continue;
-            const t = Math.max(0, Math.min(1, ((p.x - a[j]) * ex + (p.z - a[j + 1]) * ez) / len2));
+            const t = segmentT(p.x, p.z, a[j], a[j + 1], ex, ez);
             let dx = p.x - (a[j] + ex * t), dz = p.z - (a[j + 1] + ez * t);
             const d2 = dx * dx + dz * dz;
             if (d2 >= r * r || d2 < 1e-10) continue;
@@ -159,7 +161,7 @@ export class CollisionWorld {
           for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
             const ex = a[i] - a[j], ez = a[i + 1] - a[j + 1];
             const len2 = ex * ex + ez * ez || 1;
-            const t = Math.max(0, Math.min(1, ((x - a[j]) * ex + (z - a[j + 1]) * ez) / len2));
+            const t = segmentT(x, z, a[j], a[j + 1], ex, ez);
             if ((x - a[j] - ex * t) ** 2 + (z - a[j + 1] - ez * t) ** 2 < margin * margin) return true;
           }
         }

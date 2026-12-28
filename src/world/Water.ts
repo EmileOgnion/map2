@@ -8,6 +8,7 @@
  */
 import * as THREE from '../engine';
 import type { WorldData } from './WorldData';
+import { segmentT } from '../segment';
 
 const ABOVE = 0.3; // metres of water over the lowest ground nearby
 const REACH = 5; // how far "nearby" goes, in survey cells
@@ -120,7 +121,7 @@ export function waterMesh(data: WorldData) {
       const ax = p[k], az = p[k + 1], bx = p[(k + 2) % p.length] - ax, bz = p[(k + 3) % p.length] - az, len2 = bx * bx + bz * bz || 1;
       for (let j = Math.max(0, Math.ceil((Math.min(az, az + bz) - reach + hz) / cell)); j < nz && -hz + j * cell <= Math.max(az, az + bz) + reach; j++)
         for (let i = Math.max(0, Math.ceil((Math.min(ax, ax + bx) - reach + hx) / cell)); i < nx && -hx + i * cell <= Math.max(ax, ax + bx) + reach; i++) {
-          const x = -hx + i * cell, z = -hz + j * cell, t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / len2));
+          const x = -hx + i * cell, z = -hz + j * cell, t = segmentT(x, z, ax, az, bx, bz);
           const d = Math.hypot(x - ax - bx * t, z - az - bz * t);
           if (d <= reach) f(j * nx + i, ax + bx * t, az + bz * t, d);
         }

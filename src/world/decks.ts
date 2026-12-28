@@ -9,6 +9,7 @@
  * and it is the expressway that goes down far enough to pass underneath.
  */
 import type { Edge, WorldData } from './WorldData';
+import { segmentT } from '../segment';
 
 const CLEARANCE = 5.5; // metres above the ground per layer
 const GRADE = 0.1; // how fast the deck rises from an end (hills under it add to the slope)
@@ -27,7 +28,7 @@ export function deckAt(e: { pts: Float32Array; deck?: Deck }, x: number, z: numb
   let best = Infinity, along = 0, run = 0;
   for (let i = 0; i + 3 < p.length; i += 2) {
     const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], len = Math.hypot(dx, dz) || 1;
-    const t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (len * len)));
+    const t = segmentT(x, z, p[i], p[i + 1], dx, dz);
     const d = Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t);
     if (d < best) { best = d; along = run + len * t; }
     run += len;
@@ -278,6 +279,41 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
 }
 
 const PATH_GRADE = 0.2; // steps and ramps up to a footbridge
+
+/**
+ * Make the roads at a junction arrive at one height. The rules above work road by road, so some can end up higher than
+ * the others (beside an expressway cutting, say): the lower ones climb to meet them, expressway slip roads too.
+ * Call before joinPaths, which follows these heights.
+ */
+export function joinRoads(data: WorldData, ground: (x: number, z: number) => number) {
+  const top = new Map<number, number>(); // node -> the height to be reached there
+  const todo: number[] = [];
+  const reach = (n: number, h: number) => {
+    if (h <= (top.get(n) ?? ground(data.nodes[n * 2], data.nodes[n * 2 + 1])) + 0.05) return;
+    top.set(n, h);
+    todo.push(n);
+  };
+  for (const e of data.edges) {
+    if (!e.car || !e.deck) continue;
+    reach(e.a, e.deck.y[0]);
+    reach(e.b, e.deck.y[e.deck.y.length - 1]);
+  }
+  for (let q = 0; q < todo.length; q++)
+    for (const id of data.adj[todo[q]]) {
+      const e = data.edges[id];
+      if (e.car) reach(e.a === todo[q] ? e.b : e.a, top.get(todo[q])! - GRADE * e.len);
+    }
+  for (const e of data.edges) {
+    const a = top.get(e.a) ?? -Infinity, b = top.get(e.b) ?? -Infinity;
+    if (!e.car || (a === -Infinity && b === -Infinity)) continue;
+    const count = e.deck ? e.deck.y.length - 1 : Math.max(1, Math.ceil(e.len / STEP)), step = e.len / count;
+    const now = Float32Array.from({ length: count + 1 }, (_v, i) => e.deck?.y[i] ?? ground(...pointAlong(e, i * step)));
+    const y = now.map((h, i) => Math.max(h, a - GRADE * i * step, b - GRADE * (e.len - i * step)));
+    if (y.every((h, i) => h - now[i] < 0.05)) continue; // already there
+    e.deck = { step, y };
+    e.bridge ||= 1;
+  }
+}
 
 /**
  * Make paths meet what they join. Where a footbridge or an elevated road is up in the air at a junction, each path
