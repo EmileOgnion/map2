@@ -7,3 +7,5 @@ public/maps
 citymap_public
 .venv
 .claude
+3dmodel
+public/models/

@@ -34,6 +34,8 @@ export interface WorldData {
   adj: number[][]; // edge ids touching each node
   buildings: { h: number; pts: Float32Array }[];
   green: Float32Array[];
+  water: Float32Array[];
+  bare: Float32Array[];
   trees: Float32Array;
   /** Pieces of railway track as mapped (no tunnels). */
   rails: Float32Array[];
@@ -81,6 +83,8 @@ export async function loadWorld(): Promise<WorldData> {
     nodes, edges, adj,
     buildings: raw.buildings.map((b: any[]) => ({ h: b[0] / 10, pts: dm(b[1]) })),
     green: raw.green.map(dm),
+    water: (raw.water ?? []).map(dm),
+    bare: (raw.bare ?? []).map(dm),
     trees: dm(raw.trees),
     rails: (raw.rails ?? []).map(dm),
     stores: storesRaw.map((s) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] })),

@@ -27,7 +27,7 @@ function load() {
       const game = new Game(canvas, ui, data, renderer);
       if (forShot) {
         ui.hidden = true;
-        game.snapshot(shot![0], shot![1], shot![2]).then((images) => window.parent.postMessage({ snapshots: images }, location.origin));
+        game.modelsReady.then(() => game.snapshot(shot![0], shot![1], shot![2])).then((images) => window.parent.postMessage({ snapshots: images }, location.origin));
       } else {
         game.start();
         game.beginPlay();

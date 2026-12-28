@@ -20,6 +20,7 @@ import { TouchControls } from './ui/Touch';
 import { GamepadControls } from './core/Gamepad';
 import { BOUND, clamp } from './config';
 import { askNextMap } from './ui/mapEdge';
+import { addModels } from './world/Models';
 
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
 export type Aircraft = Helicopter | Airplane;
@@ -28,13 +29,13 @@ const camFwd = { x: 0, z: 0 };
 const tmp = { x: 0, z: 0 };
 const WEATHER_ORDER: Weather[] = ['clear', 'cloudy', 'rain', 'fog'];
 
-// the airliner is in one map only: in the seaside park by the starting point, nose east over the harbour to take off
+// the airliner is in one map only: on the paved ground north of the seaside park, nose east over the harbour to take off
 const PLANE_MAP = 'p3546287_13964143'; // Minato Mirai
-const PLANE_AT = { x: -367, z: 92, heading: 1.6 };
+const PLANE_AT = { x: -400, z: -50, heading: 1.6 };
 // where every map starts the player and parks the helicopter (local metres: x east, z south)
 const SPAWN = { x: 0, z: 0 }; // the middle of the map (or the road nearest to it)
 const HELIPADS = [{ x: -92, z: -110 }];
-const HELI_BY_PLANE = [{ x: -378, z: 60 }]; // in PLANE_MAP it waits beside the airliner, clear of its take-off run
+const HELI_BY_PLANE = [{ x: -411, z: -82 }]; // in PLANE_MAP it waits beside the airliner, clear of its take-off run
 
 export class Game {
   readonly renderer: THREE.EngineRenderer;
@@ -56,6 +57,7 @@ export class Game {
   readonly traffic: Traffic;
 
   state: GameState = 'menu';
+  readonly modelsReady: Promise<void>;
   readonly trains: Train[] = [];
   readonly helis: Aircraft[] = [];
   heli: Aircraft | null = null; // the one being flown
@@ -102,6 +104,7 @@ export class Game {
     this.player.onStep = () => this.audio.step();
     this.player.onJump = () => this.audio.jump();
 
+    this.modelsReady = addModels(this.scene, this.city);
     this.spawnStarterCar();
     this.resetPlayer();
     this.peds = new Pedestrians(this);

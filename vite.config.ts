@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { modelFiles } from './tools/models_server';
 
 const PLACE_ID = /^p(\d{7})_(\d{8})$/; // see src/world/cells.ts
 
@@ -139,21 +140,28 @@ function mapEditorSave(): Plugin {
             const cell = new URL(req.url ?? '', 'http://x').searchParams.get('cell') ?? '';
             if (!PLACE_ID.test(cell)) return fail(400, 'unknown map');
             const data = `./public/maps/${cell}/`;
-            const { buildings, green, stores, nodes, edges, base } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const { buildings, green, water, bare, stores, nodes, edges, base, waterBase, bareBase, models } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const valid =
               Array.isArray(buildings) && buildings.every((b) => Number.isFinite(b[0]) && isOutline(b[1])) &&
               Array.isArray(green) && green.every(isOutline) &&
+              Array.isArray(water) && water.every(isOutline) &&
+              Array.isArray(bare) && bare.every(isOutline) &&
               Array.isArray(stores) && stores.every((s) => typeof s[0] === 'string' && Number.isFinite(s[1]) && Number.isFinite(s[2]));
             if (!valid) return fail(400, 'invalid map data');
+            const placed = models === undefined || (Array.isArray(models) && models.every((m) =>
+              typeof m?.file === 'string' && /^[^\\/]+\.glb$/.test(m.file) && [m.x, m.z, m.rot, m.width].every(Number.isFinite) && m.width > 0));
+            if (!placed) return fail(400, 'invalid model data');
             for (const dir of ['original', 'previous']) {
               mkdirSync(path(`./map_backups/${cell}/${dir}`), { recursive: true });
-              for (const name of ['map.json', 'stores.json']) {
+              for (const name of ['map.json', 'stores.json', 'models.json']) {
                 const from = path(data + name), to = path(`./map_backups/${cell}/${dir}/${name}`);
                 if (existsSync(from) && (dir === 'previous' || !existsSync(to))) copyFileSync(from, to);
               }
             }
             const file = path(data + 'map.json');
             const map = JSON.parse(readFileSync(file, 'utf8'));
+            // water added to the file since the page was opened would be lost
+            if (waterBase !== (map.water?.length ?? 0) || bareBase !== (map.bare?.length ?? 0)) return fail(409, 'the map has changed: reload the editor');
             // the whole road network, since cutting a road adds to both lists and roads can be removed
             if (edges !== undefined) {
               const count = Array.isArray(nodes) && nodes.length % 2 === 0 && nodes.every(Number.isFinite) ? nodes.length / 2 : 0;
@@ -167,8 +175,10 @@ function mapEditorSave(): Plugin {
               map.nodes = nodes;
               map.edges = edges;
             }
-            writeFileSync(file, JSON.stringify({ ...map, buildings, green }));
+            writeFileSync(file, JSON.stringify({ ...map, buildings, green, water, bare }));
             writeFileSync(path(data + 'stores.json'), JSON.stringify(stores));
+            // no file for a map that never had a model
+            if (models && (models.length || existsSync(path(data + 'models.json')))) writeFileSync(path(data + 'models.json'), JSON.stringify(models));
             res.end('ok');
           } catch (err) {
             fail(500, String(err));
@@ -184,5 +194,5 @@ function mapEditorSave(): Plugin {
 export default defineConfig({
   base: './',
   build: { chunkSizeWarningLimit: 800 },
-  plugins: [mapEditorSave(), placeDownload()],
+  plugins: [mapEditorSave(), placeDownload(), modelFiles()],
 });

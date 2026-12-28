@@ -5,7 +5,7 @@ Sources (attribution is shown in-game and in the README):
   - GSI Japan tiles (cyberjapandata.gsi.go.jp): seamless aerial photo, 5 m elevation (dem5a)
 
 Outputs into public/maps/<id>/ (see cells.py):
-  map.json    roads (graph), buildings, parks, water, rails, trees  (local metres, x = east, z = south)
+  map.json    roads (graph), buildings, parks, water, piers, rails, trees  (local metres, x = east, z = south)
   dem.bin     uint16 little-endian height grid in centimetres above the lowest point
   ground.jpg  aerial photo of the playable area
   far.jpg     low-resolution aerial photo of the surroundings
@@ -160,6 +160,8 @@ def fetch_osm():
   way["landuse"~"^(grass|forest|cemetery|religious|recreation_ground)$"]({S},{W},{N},{E});
   way["natural"~"^(water|wood|scrub)$"]({S},{W},{N},{E});
   relation["natural"="water"]({S},{W},{N},{E});
+  way["natural"="coastline"]({S},{W},{N},{E});
+  way["man_made"~"^(pier|breakwater|quay|groyne)$"]({S},{W},{N},{E});
   way["railway"~"^(rail|subway|tram|light_rail)$"]({S},{W},{N},{E});
   node["natural"="tree"]({S},{W},{N},{E});
 );
@@ -223,6 +225,148 @@ def pip(x, z, ring):
     return c
 
 
+def relation_rings(rel, role, ways, nodes):
+    """The closed rings of one role of a multipolygon; a ring is often split into several ways."""
+    parts = [ways[m['ref']]['nodes'] for m in rel['members']
+             if m['type'] == 'way' and m.get('role') == role and m['ref'] in ways]
+    out = []
+    while parts:
+        chain = list(parts.pop())
+        while chain[0] != chain[-1]:
+            k = next((k for k, p in enumerate(parts) if chain[-1] in (p[0], p[-1])), None)
+            if k is None:
+                break
+            p = parts.pop(k)
+            chain += (p if p[0] == chain[-1] else p[::-1])[1:]
+        if chain[0] == chain[-1]:
+            ring = clean_ring([nodes[n] for n in chain if n in nodes])
+            if ring:
+                out.append(ring)
+    return out
+
+
+def with_islands(outers, inners):
+    """Hang each island on the outline around it by a cut of no width: the game fills outlines by even-odd."""
+    for isle in inners:
+        for ring in outers:
+            if pip(*isle[0], ring):
+                i, j = min(((i, j) for i in range(len(ring)) for j in range(len(isle))),
+                           key=lambda k: math.dist(ring[k[0]], isle[k[1]]))
+                ring[i + 1:i + 1] = isle[j:] + isle[:j + 1] + [ring[i]]
+                break
+    return outers
+
+
+def sea_rings(ways, nodes):
+    """The sea as outlines. OpenStreetMap only draws the coastline, with the water on its right."""
+    coast = [w['nodes'] for w in ways.values() if w.get('tags', {}).get('natural') == 'coastline']
+    starts = {w[0]: w for w in coast}
+    ends = {w[-1] for w in coast}
+    used, chains = set(), []
+    for first in [w for w in coast if w[0] not in ends] + coast:  # open chains first, then the closed ones
+        if first[0] in used:
+            continue
+        used.add(first[0])
+        chain = list(first)
+        while chain[-1] in starts and chain[-1] not in used:
+            used.add(chain[-1])
+            chain += starts[chain[-1]][1:]
+        chains.append(chain)
+
+    def cut(a, b):
+        """The part of segment ab inside the square, and whether it was cut at either end; None if outside."""
+        t0, t1 = 0.0, 1.0
+        for p, q in ((a[0] - b[0], a[0] + HX), (b[0] - a[0], HX - a[0]), (a[1] - b[1], a[1] + HZ), (b[1] - a[1], HZ - a[1])):
+            if p == 0:
+                if q < 0:
+                    return None
+            elif p < 0:
+                t0 = max(t0, q / p)
+            else:
+                t1 = min(t1, q / p)
+        if t0 >= t1:
+            return None
+        at = lambda t: (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+        return at(t0), at(t1), t1 < 1
+
+    pieces, islands = [], []  # pieces cross the square from border to border
+    for c in chains:
+        pts = [nodes[n] for n in c if n in nodes]
+        if c[0] == c[-1] and all(inside(p) for p in pts):
+            islands.append(pts[:-1])
+            continue
+        cur = None
+        for a, b in zip(pts, pts[1:]):
+            part = cut(a, b)
+            if not part:
+                continue
+            cur = cur or [part[0]]
+            cur.append(part[1])
+            if part[2]:  # gone out of the square
+                pieces.append(cur)
+                cur = None
+        if cur:
+            pieces.append(cur)
+
+    def along(p):
+        """Distance clockwise (seen with north up) round the border from the north-west corner."""
+        x, z = p
+        side = min((abs(z + HZ), 0), (abs(x - HX), 1), (abs(z - HZ), 2), (abs(x + HX), 3))[1]
+        return [x + HX, 2 * HX + z + HZ, 2 * HX + 2 * HZ + (HX - x), 4 * HX + 2 * HZ + (HZ - z)][side]
+
+    total = 4 * HX + 4 * HZ
+    corners = [(0, (-HX, -HZ)), (2 * HX, (HX, -HZ)), (2 * HX + 2 * HZ, (HX, HZ)), (4 * HX + 2 * HZ, (-HX, HZ))]
+    on_border = lambda p: abs(abs(p[0]) - HX) <= 1 or abs(abs(p[1]) - HZ) <= 1
+    todo = [p for p in pieces if on_border(p[0]) and on_border(p[-1])]  # a broken coastline is left out
+    rings = []
+    while todo:
+        first = todo.pop()
+        ring = list(first)
+        while True:  # from where a piece leaves, along the border to where the next one comes in
+            t = along(ring[-1])
+            ahead = lambda q: (along(q) - t) % total
+            nxt = min(todo + [first], key=lambda p: ahead(p[0]))
+            gap = ahead(nxt[0])
+            ring += [c for d0, c in sorted(corners, key=lambda c: (c[0] - t) % total) if 0 < (d0 - t) % total < gap]
+            if nxt is first:
+                break
+            todo.remove(nxt)
+            ring += nxt
+        rings.append(ring)
+    islands = [i for i in islands if len(i) >= 3 and abs(area2(i)) / 2 > 500]  # not worth a hole: bridge piers and the like
+    if islands and not pieces:  # islands alone: everything round them is sea
+        rings = [[c for _, c in corners]]
+    rings = [r for r in (clean_ring(r) for r in rings) if r]
+    return with_islands(rings, islands)
+
+
+def pier_rings(ways, nodes):
+    """Piers and breakwaters: land that stands in the sea and is not part of the coastline."""
+    out = []
+    for w in ways.values():
+        t = w.get('tags', {})
+        if t.get('man_made') not in ('pier', 'breakwater', 'quay', 'groyne'):
+            continue
+        pts = [nodes[n] for n in w['nodes'] if n in nodes]
+        if len(pts) > 3 and w['nodes'][0] == w['nodes'][-1]:
+            rings = [pts[:-1]]
+        else:  # drawn as a line: a strip of its width along each stretch
+            try:
+                half = float(t.get('width', '4').split()[0]) / 2
+            except ValueError:
+                half = 2.0
+            rings = []
+            for (ax, az), (bx, bz) in zip(pts, pts[1:]):
+                d = math.hypot(bx - ax, bz - az)
+                if d < 0.1:
+                    continue
+                ux, uz = (bx - ax) / d * half, (bz - az) / d * half
+                ax, az, bx, bz = ax - ux, az - uz, bx + ux, bz + uz
+                rings.append([(ax - uz, az + ux), (bx - uz, bz + ux), (bx + uz, bz - ux), (ax + uz, az - ux)])
+        out += [[(max(-HX, min(HX, x)), max(-HZ, min(HZ, z))) for x, z in r] for r in rings if any(inside(p) for p in r)]
+    return out
+
+
 def read_roads(ways, nodes):
     """The ways that are roads, and how often each node is used (more than once: split there)."""
     use = {}
@@ -265,7 +409,65 @@ def read_roads(ways, nodes):
         road_ways.append((ids, cls, round(width, 1), car, ai, oneway, bridge, t.get('name', '')))
         for k, n in enumerate(ids):
             use[n] = use.get(n, 0) + (2 if k in (0, len(ids) - 1) else 1)
-    return road_ways, use
+    return ground_low_bridges(road_ways, ways, nodes), use
+
+
+def level(tags):
+    """The OpenStreetMap layer a way is on; a bridge with none given is above the ground."""
+    try:
+        return int(tags.get('layer', 1 if tags.get('bridge', 'no') != 'no' else 0))
+    except ValueError:
+        return 0
+
+
+def ground_low_bridges(road_ways, ways, nodes):
+    """
+    Only a bridge that carries its road over another road or a railway is raised. One over water alone stays
+    at the height of the ground: raised, it looks wrong. A bridge made of several ways is judged as a whole.
+    """
+    below = []  # (node ids, layer) of what a bridge can pass over
+    for w in ways.values():
+        t = w.get('tags', {})
+        car = t.get('highway') in ROAD_CLASS and ROAD_CLASS[t['highway']][2]
+        rail = t.get('railway') in ('rail', 'subway', 'tram', 'light_rail') and t.get('tunnel') != 'yes'
+        if car or rail:
+            below.append(([n for n in w['nodes'] if n in nodes], level(t)))
+    grid = {}  # 50 m squares -> the segments there
+    for ids, layer in below:
+        for a, b in zip(ids, ids[1:]):
+            (ax, az), (bx, bz) = nodes[a], nodes[b]
+            for i in range(int(min(ax, bx) // 50), int(max(ax, bx) // 50) + 1):
+                for j in range(int(min(az, bz) // 50), int(max(az, bz) // 50) + 1):
+                    grid.setdefault((i, j), []).append((a, b, layer))
+
+    def over_something(ids, layer):
+        for a, b in zip(ids, ids[1:]):
+            (ax, az), (bx, bz) = nodes[a], nodes[b]
+            for i in range(int(min(ax, bx) // 50), int(max(ax, bx) // 50) + 1):
+                for j in range(int(min(az, bz) // 50), int(max(az, bz) // 50) + 1):
+                    for c, d, lower in grid.get((i, j), []):
+                        if lower >= layer or c in (a, b) or d in (a, b):  # not under it, or a junction
+                            continue
+                        (cx, cz), (dx, dz) = nodes[c], nodes[d]
+                        side = lambda px, pz, qx, qz, rx, rz: (qx - px) * (rz - pz) - (qz - pz) * (rx - px)
+                        if side(ax, az, bx, bz, cx, cz) * side(ax, az, bx, bz, dx, dz) <= 0 \
+                                and side(cx, cz, dx, dz, ax, az) * side(cx, cz, dx, dz, bx, bz) <= 0:
+                            return True
+        return False
+
+    parent = {}  # the bridge ways joined end to end
+
+    def find(n):
+        while parent.setdefault(n, n) != n:
+            parent[n] = n = parent[parent[n]]
+        return n
+
+    bridges = [r for r in road_ways if r[6] and r[0]]
+    for r in bridges:
+        for n in r[0]:
+            parent[find(n)] = find(r[0][0])
+    raised = {find(r[0][0]) for r in bridges if over_something(r[0], r[6])}
+    return [r if not r[6] or not r[0] or find(r[0][0]) in raised else r[:6] + (0,) + r[7:] for r in road_ways]
 
 
 def split(ids, use):
@@ -441,19 +643,15 @@ def main():
     water = rings(lambda t: t.get('natural') == 'water')
     for r in rels:
         if r.get('tags', {}).get('natural') == 'water':
-            for m in r['members']:
-                w = ways.get(m['ref']) if m['type'] == 'way' and m.get('role') == 'outer' else None
-                if w and len(w['nodes']) >= 4 and w['nodes'][0] == w['nodes'][-1]:
-                    rr = clean_ring([nodes[n] for n in w['nodes'] if n in nodes])
-                    if rr:
-                        water.append(rr)
+            water += with_islands(*(relation_rings(r, role, ways, nodes) for role in ('outer', 'inner')))
+    water += sea_rings(ways, nodes)
+    bare = pier_rings(ways, nodes)
     rails = []
     for w in ways.values():
         t = w.get('tags', {})
         if t.get('railway') in ('rail', 'subway', 'tram', 'light_rail') and t.get('tunnel') != 'yes' and not str(t.get('layer', '0')).startswith('-'):
-            pts = [nodes[n] for n in w['nodes'] if n in nodes and inside(nodes[n])]
-            if len(pts) >= 2:
-                rails.append(pts)
+            # cut at the edge: a long straight piece often has only one point inside the map
+            rails += [[q for _, q in part] for part in clip([nodes[n] for n in w['nodes'] if n in nodes])]
     trees = [to_local(e['lat'], e['lon']) for e in osm['elements'] if e['type'] == 'node' and e.get('tags', {}).get('natural') == 'tree']
     trees = [t for t in trees if inside(t)]
 
@@ -475,7 +673,7 @@ def main():
         'edges': [[e['a'], e['b'], e['k'], round(e['w'] * 10), e['car'], e['ai'], e['o'], flat(e['p']), e['br']] for e in edges],
         'buildings': [[round(b['h'] * 10), flat(b['p'])] for b in kept],
         'named': [[b['name'], round(b['c'][0]), round(b['c'][1]), b['h'], round(b['a'])] for b in kept if b['name'] and b['a'] > 600],
-        'green': [flat(r) for r in green], 'water': [flat(r) for r in water], 'rails': [flat(r) for r in rails], 'trees': flat(trees),
+        'green': [flat(r) for r in green], 'water': [flat(r) for r in water], 'bare': [flat(r) for r in bare], 'rails': [flat(r) for r in rails], 'trees': flat(trees),
     }
     if not os.path.exists(os.path.join(OUT, 'stores.json')):
         open(os.path.join(OUT, 'stores.json'), 'w').write('[]')
@@ -483,7 +681,7 @@ def main():
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     print(f'extent {2 * HX:.0f} x {2 * HZ:.0f} m, dem {nx}x{nz}, height range {grid.min():.1f}..{grid.max():.1f} m')
     print(f'nodes {len(node_list)}, edges {len(edges)} (ai {sum(e["ai"] for e in edges)}, car {sum(e["car"] for e in edges)}), '
-          f'buildings {len(kept)} (dropped {len(dropped)}), green {len(green)}, water {len(water)}, rails {len(rails)}, trees {len(trees)}')
+          f'buildings {len(kept)} (dropped {len(dropped)}), green {len(green)}, water {len(water)}, piers {len(bare)}, rails {len(rails)}, trees {len(trees)}')
     for n in sorted(data['named'], key=lambda q: -q[3])[:25]:
         print('  ', n)
     print('map.json', os.path.getsize(os.path.join(OUT, 'map.json')) // 1024, 'KB')

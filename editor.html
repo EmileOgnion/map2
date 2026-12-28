@@ -10,9 +10,9 @@
       aside { width: 250px; flex: none; padding: 12px; box-sizing: border-box; overflow-y: auto; background: #1a2030; border-right: 1px solid #2c3550; }
       main { flex: 1; position: relative; min-width: 0; }
       canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
-      #stage { position: absolute; inset: 0; background: #000; }
+      #stage { position: absolute; inset: 0; background: #000; overflow: hidden; }
       #stage[hidden] { display: none; }
-      #photo { width: 100%; height: 100%; object-fit: contain; display: block; }
+      #photo { width: 100%; height: 100%; object-fit: contain; display: block; transform-origin: 0 0; cursor: grab; touch-action: none; }
       #sides { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; white-space: nowrap; align-items: center; }
       #wait { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; font-size: 20px; font-weight: bold; }
       #stage.busy { background: transparent; } /* the map stays in sight while shooting */
@@ -36,6 +36,23 @@
       select { width: 100%; margin-top: 6px; }
       input[type=number] { font: inherit; color: inherit; background: #2a344c; border: 1px solid #3d4a6a; border-radius: 6px; padding: 4px 8px; width: 80px; }
       #height-row { margin-bottom: 8px; }
+      #progress { margin-top: 8px; }
+      #progress[hidden] { display: none; }
+      #bar { width: 100%; }
+      #model-name { margin-top: 6px; color: #aab4c8; font-size: 12px; overflow-wrap: anywhere; }
+      #models { padding: 14px; color: inherit; background: #1a2030; border: 1px solid #3d4a6a; border-radius: 10px; }
+      #models::backdrop { background: rgba(0, 0, 0, 0.6); }
+      #models h1 { margin-bottom: 10px; }
+      #model-body { display: flex; gap: 12px; }
+      #model-list { display: grid; grid-template-columns: repeat(2, 110px); grid-auto-rows: max-content; gap: 6px; height: 300px; overflow-y: auto; }
+      #model-list button { padding: 2px; border-width: 2px; }
+      #model-list button.on { background: #3a6df0; border-color: #ffd23c; }
+      #model-list img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+      #model-view { width: 340px; height: 300px; background: #2a344c; border-radius: 6px; touch-action: none; }
+      #model-view[hidden] { display: block; visibility: hidden; }
+      #model-view canvas { position: static; display: block; cursor: ew-resize; }
+      #model-title { margin: 8px 0; min-height: 1.5em; overflow-wrap: anywhere; }
+      #model-foot { display: flex; justify-content: flex-end; gap: 6px; }
       #height-row[hidden] { display: none; }
       #info { min-height: 3em; white-space: pre-line; }
       #status { margin-top: 8px; color: #9cf07a; white-space: pre-line; }
@@ -50,6 +67,8 @@
       <div class="row">
         <button id="save">保存</button>
         <button id="shoot">写真で見る</button>
+      </div>
+      <div class="row" style="margin-top: 6px">
         <button id="undo">元に戻す</button>
         <button id="redo">やり直す</button>
       </div>
@@ -63,10 +82,13 @@
         <button data-mode="select">選択 (V)</button>
         <button data-mode="building">建物を描く (B)</button>
         <button data-mode="green">緑地を描く (G)</button>
+        <button data-mode="water">水面を描く (W)</button>
+        <button data-mode="bare">更地を描く (A)</button>
         <button data-mode="road">高架を指定 (R)</button>
         <button data-mode="cut">道を区切る (C)</button>
         <button data-mode="erase">道を消す (X)</button>
         <button data-mode="join">道を繋ぐ (J)</button>
+        <button data-mode="detach">接続を外す (U)</button>
         <button data-mode="lanes">車線を指定 (L)</button>
       </div>
       <select id="lanes">
@@ -80,17 +102,35 @@
       </div>
       <select id="kind"></select>
 
-      <h2>表示</h2>
-      <label><input type="checkbox" data-layer="photo" checked /> 航空写真</label>
-      <label><input type="checkbox" data-layer="roads" checked /> 道路</label>
-      <label><input type="checkbox" data-layer="buildings" checked /> 建物</label>
-      <label><input type="checkbox" data-layer="green" checked /> 緑地</label>
-      <label><input type="checkbox" data-layer="stores" checked /> 店</label>
+      <h2>モデル</h2>
+      <div class="row">
+        <button data-mode="model">モデルを置く (M)</button>
+        <button id="import">モデルを取り込む</button>
+        <input type="file" id="model-input" accept=".glb" hidden />
+      </div>
+      <div id="progress" hidden>
+        <progress id="bar" max="100"></progress>
+        <div id="progress-text"></div>
+      </div>
+      <div id="model-name"></div>
+      <div id="model-row" hidden style="margin-top: 8px">
+        <label>向き <input type="number" id="rot" min="0" max="359" step="5" /> 度</label>
+        <label style="margin-top: 6px">幅 <input type="number" id="width" min="0.5" max="300" step="0.5" /> m</label>
+      </div>
 
       <h2>選択中</h2>
       <div id="info">なし</div>
       <label id="height-row" hidden>高さ <input type="number" id="height" min="2" max="200" step="0.5" /> m</label>
       <button id="remove" disabled>削除 (Delete)</button>
+
+      <h2>表示</h2>
+      <label><input type="checkbox" data-layer="photo" checked /> 航空写真</label>
+      <label><input type="checkbox" data-layer="roads" checked /> 道路</label>
+      <label><input type="checkbox" data-layer="buildings" checked /> 建物</label>
+      <label><input type="checkbox" data-layer="green" checked /> 緑地</label>
+      <label><input type="checkbox" data-layer="water" checked /> 水面</label>
+      <label><input type="checkbox" data-layer="bare" checked /> 更地</label>
+      <label><input type="checkbox" data-layer="stores" checked /> 店</label>
 
       <h2>操作方法</h2>
       <div class="help"><b>ホイール</b>: 拡大・縮小
@@ -104,11 +144,25 @@
 <b>道を区切る</b>: 道の上をクリックすると、そこに区切り（水色の点）が入り、別々に高架を指定できます
 <b>道を消す</b>: 道の上をクリックすると、区切りから区切りまで（赤く表示）を消します。一部だけ消すときは先に区切ります
 <b>道を繋ぐ</b>: 道の上をクリックして始め、曲がる所をクリックし、別の道の上をクリックで完成（Enterなら行き止まりで完成）。高速道路につなぐと高速道路になります。一方通行の道は引いた向きに走ります。Escで中止
+<b>接続を外す</b>: つながりを切りたい道を、交差点の近くでクリックします。黄色で示した道が、赤丸の位置でほかの道と切り離されます（道は残ります）
+<b>モデル</b>: 「取り込む」で GLB を選ぶと軽くして保存します。「置く」でモデルを選んでから地図をクリックして配置し、ドラッグで移動、向きと幅は数値で指定します（矢印が正面）
 <b>車線の指定</b>: 車線数を選んで車道をクリックかドラッグ（緑: 1、青: 2、紫: 3）。矢印のある道は一方通行で、その向きの車線数（上下線が別の道なら両方をクリック）
 <b>写真で見る</b>: 保存して、中央の十字の場所を斜め45度から撮った完成イメージを、南・西・北・東の4方向で表示します（左右の矢印で切り替え、Escで閉じる）
 <b>Ctrl+S</b>: 保存
 <b>Ctrl+Z / Ctrl+Y</b>: 戻す / やり直す</div>
     </aside>
+    <dialog id="models">
+      <h1>モデルを選ぶ</h1>
+      <div id="model-body">
+        <div id="model-list"></div>
+        <div id="model-view"></div>
+      </div>
+      <div id="model-title"></div>
+      <div id="model-foot">
+        <button id="model-ok">このモデルを置く</button>
+        <button id="model-cancel">閉じる</button>
+      </div>
+    </dialog>
     <main>
       <canvas id="view"></canvas>
       <div id="stage" hidden>

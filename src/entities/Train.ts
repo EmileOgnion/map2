@@ -70,7 +70,8 @@ export class Train {
         car.rotation.y += Math.PI;
         car.rotation.x *= -1;
       }
-      car.visible = mid > -CAR_LEN && mid < this.line.length + CAR_LEN;
+      // only while both bogies are on the track: past either end a car would pile up there, turned any old way
+      car.visible = mid - BOGIE >= 0 && mid + BOGIE <= this.line.length;
     });
   }
 

@@ -11,7 +11,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, '..', 'citymap_release.zip'))
 # downloaded maps and their backups, caches, and things npm and Python make again
-SKIP_PATHS = {'public/maps', 'map_backups', 'tools/.cache', 'dist', 'citymap_public'}
+SKIP_PATHS = {'public/maps', 'map_backups', 'tools/.cache', 'dist', 'citymap_public', '3dmodel'}
 SKIP_NAMES = {'node_modules', '__pycache__', '.venv', '.claude', '.git'}
 
 count = 0

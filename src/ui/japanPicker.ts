@@ -13,6 +13,8 @@ const CSS = `
 .japan button:disabled { opacity: 0.45; cursor: default; }
 .japan-map { flex: 1; position: relative; min-height: 0; }
 .japan canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.japan-zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.japan .japan-zoom button { width: 36px; height: 36px; padding: 0; font-size: 18px; }
 .japan-credit { position: absolute; right: 4px; bottom: 2px; font-size: 11px; color: #111; background: rgba(255,255,255,0.8); padding: 0 6px; }
 `;
 
@@ -36,14 +38,13 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
   root.innerHTML = `<style>${CSS}</style>
     <div class="japan-bar">
       <b>マップ選択</b>
-      <button data-zoom="1">＋</button><button data-zoom="-1">－</button>
       <button class="go" disabled>この場所の地図をダウンロード</button>
       <select><option value="">保存済みのマップ…</option></select>
       <label><input type="checkbox" data-saved /> 保存済みのマップに色を付ける</label>
       <button data-close>閉じる (Esc)</button>
-      <span>ドラッグで移動、ホイールで拡大縮小、格子の 1 マス（2km 四方）をクリックして選びます</span>
+      <span>格子の 1 マス（2km 四方）をクリックして選びます</span>
     </div>
-    <div class="japan-map"><canvas></canvas><div class="japan-credit">地理院タイル（国土地理院）</div></div>`;
+    <div class="japan-map"><canvas></canvas><div class="japan-zoom"><button data-zoom="1">＋</button><button data-zoom="-1">－</button></div><div class="japan-credit">地理院タイル（国土地理院）</div></div>`;
   document.body.append(root);
 
   const canvas = root.querySelector('canvas')!, ctx = canvas.getContext('2d')!;
@@ -206,7 +207,7 @@ export function openJapanPicker(go: (place: Place) => void, from?: { lat: number
     const map = saved(at);
     goButton.textContent = map ? 'このマップを開く' : 'この場所の地図をダウンロード';
     status.textContent = map
-      ? `「${map.name}」を選んでいます。ほかの場所はクリックして選びます（ドラッグで移動、ホイールで拡大縮小）`
+      ? `「${map.name}」を選んでいます。ほかの場所はクリックして選びます`
       : `選んだ場所: 北緯 ${at.lat.toFixed(5)} 東経 ${at.lon.toFixed(5)}${zoom < 12 ? '（拡大すると正確に選べます）' : ''}`;
   }
 

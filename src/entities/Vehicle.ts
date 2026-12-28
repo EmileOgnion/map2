@@ -86,8 +86,8 @@ export class Vehicle {
     return -Math.atan2(city.roadHeight(this.pos.x + fx, this.pos.z + fz, this.pos.y) - city.roadHeight(this.pos.x - fx, this.pos.z - fz, this.pos.y), 3);
   }
   /** Sit on the terrain immediately (after spawning or teleporting). */
-  settle(city: City) {
-    this.pos.y = city.roadHeight(this.pos.x, this.pos.z);
+  settle(city: City, from?: number) {
+    this.pos.y = city.roadHeight(this.pos.x, this.pos.z, from); // `from`: the height of the deck to stand on
     this.pitch = this.slope(city);
     this.sync();
   }

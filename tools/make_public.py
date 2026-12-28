@@ -28,6 +28,14 @@ for folder in (OUT / 'maps').iterdir():
         shutil.rmtree(folder)
 (OUT / 'maps/index.json').write_text(json.dumps([place], ensure_ascii=False), encoding='utf-8')
 
+used = set()
+listed = OUT / 'maps' / wanted / 'models.json'
+if listed.exists():
+    used = {m['file'] for m in json.loads(listed.read_text(encoding='utf-8'))}
+for model in (OUT / 'models').glob('*.glb'):
+    if model.name not in used:
+        model.unlink()
+
 # MIT: the notice has to go out with every copy, and the minified build drops it
 shutil.copy(ROOT / 'LICENSE', OUT / 'LICENSE')
 

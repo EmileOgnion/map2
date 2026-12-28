@@ -20,6 +20,21 @@ export interface Deck {
   y: Float32Array; // deck height at 0, step, 2 step ... along the edge
 }
 
+/** The height of the edge's deck beside (x, z); undefined for a road on the ground. */
+export function deckAt(e: { pts: Float32Array; deck?: Deck }, x: number, z: number): number | undefined {
+  if (!e.deck) return undefined;
+  const p = e.pts;
+  let best = Infinity, along = 0, run = 0;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], len = Math.hypot(dx, dz) || 1;
+    const t = Math.max(0, Math.min(1, ((x - p[i]) * dx + (z - p[i + 1]) * dz) / (len * len)));
+    const d = Math.hypot(x - p[i] - dx * t, z - p[i + 1] - dz * t);
+    if (d < best) { best = d; along = run + len * t; }
+    run += len;
+  }
+  return deckY(e.deck, along);
+}
+
 /** Deck height `dist` metres from the start of an edge. */
 export function deckY(d: Deck, dist: number) {
   const u = Math.min(Math.max(dist / d.step, 0), d.y.length - 1.001);

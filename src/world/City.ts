@@ -8,6 +8,7 @@ import { WorldData, Edge, terrainHeight } from './WorldData';
 import { Stores } from './Stores';
 import { Railway, layLines } from './Railway';
 import { LANE, SHOULDER } from './lanes';
+import { waterMesh } from './Water';
 
 /** Accumulates triangles into one BufferGeometry (one draw call per material). */
 class GeoBuilder {
@@ -163,6 +164,7 @@ export class City {
     // the ground as surveyed, for what should not follow the expressway cuttings down
     const surveyed = { ...data, dem: data.dem.slice() };
     buildDecks(data, H);
+    const water = waterMesh(data); // shapes the ground, so before anything is draped on it
 
     const photo = new THREE.Texture(data.ground);
     photo.colorSpace = THREE.SRGBColorSpace;
@@ -179,7 +181,8 @@ export class City {
       const pos = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), uv1 = new Float32Array(nx * nz * 2);
       for (let j = 0; j < nz; j++)
         for (let i = 0; i < nx; i++) {
-          const o = j * nx + i, x = -hx + i * cell, z = -hz + j * cell;
+          const o = j * nx + i;
+          const [x, z] = water?.moved.get(o) ?? [-hx + i * cell, -hz + j * cell]; // shore points sit on the water's outline
           pos[o * 3] = x; pos[o * 3 + 1] = data.dem[o] * 0.01; pos[o * 3 + 2] = z;
           uv[o * 2] = U(x); uv[o * 2 + 1] = V(z);
           uv1[o * 2] = x / 5; uv1[o * 2 + 1] = z / 5;
@@ -553,6 +556,8 @@ export class City {
     this.railway = new Railway(lines, this);
     this.group.add(this.railway.group);
 
+    if (water) this.group.add(water.mesh);
+
     // ---------- trees: mapped ones plus a scatter inside parks and temple grounds
     const treeSpots: { x: number; z: number; s: number }[] = [];
     for (let i = 0; i < data.trees.length; i += 2) treeSpots.push({ x: data.trees[i], z: data.trees[i + 1], s: 0.9 + rng() * 0.6 });
@@ -566,6 +571,7 @@ export class City {
       for (let k = 0, tries = 0; k < want && tries < want * 6; tries++) {
         const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
         if (Math.abs(x) > hx - 6 || Math.abs(z) > hz - 6 || !this.inRing(g, x, z)) continue;
+        if (water?.wet(x, z)) continue; // no trees standing in water
         if (this.collision.pointBlocked(x, 0, z, 1.5)) continue;
         const near = this.nearestRoad(x, z, () => true, 12);
         if (near && near.dist < near.edge.w / 2 + 1.5) continue;

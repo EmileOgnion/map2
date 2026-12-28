@@ -2,6 +2,7 @@ import type { Game } from '../Game';
 import { Vehicle, VehicleKind } from '../entities/Vehicle';
 import type { Edge } from '../world/WorldData';
 import { BOUND, clamp, angleDiff, rand } from '../config';
+import { deckAt } from '../world/decks';
 
 /** Per-vehicle route state: following a lane polyline towards the node at its end. */
 interface Route {
@@ -154,7 +155,8 @@ export class Traffic {
     const kinds: VehicleKind[] = ['prius', 'prius', 'prius', 'prius', 'alphard', 'alphard', 'alphard', 'taxi', 'taxi', 'ambulance', 'firetruck', 'bus'];
     const v = reuse ?? this.game.addVehicle(kinds[Math.floor(Math.random() * kinds.length)], s.x, s.z, s.heading);
     v.place(s.x, s.z, s.heading);
-    v.settle(this.game.city);
+    // on an elevated road the car starts up on the deck: left to itself it would settle on the ground under it
+    v.settle(this.game.city, deckAt(r.edge, s.x, s.z));
     v.ai = r;
     v.driver = 'ai';
     r.panicT = r.blockedT = r.ignoreT = 0;
@@ -252,7 +254,7 @@ export class Traffic {
       let blocked = target === 0;
       if (!blocked)
         for (const o of g.vehicles) {
-          if (o === v) continue;
+          if (o === v || Math.abs(o.pos.y - v.pos.y) > 2.5) continue;
           const rx = o.pos.x - px, rz = o.pos.z - pz;
           const fd = rx * fx + rz * fz;
           if (fd <= 0 || fd > reach + 2.5) continue;
@@ -260,7 +262,7 @@ export class Traffic {
         }
       if (!blocked && !g.player.vehicle && !g.player.inHeli) blocked = this.ahead(g.player.pos.x - px, g.player.pos.z - pz, fx, fz, reach);
       if (!blocked) for (const ped of g.peds.list) {
-        if (ped.state !== 'down' && this.ahead(ped.pos.x - px, ped.pos.z - pz, fx, fz, reach)) { blocked = true; break; }
+        if (ped.state !== 'down' && Math.abs(ped.pos.y - v.pos.y) < 2.5 && this.ahead(ped.pos.x - px, ped.pos.z - pz, fx, fz, reach)) { blocked = true; break; }
       }
       if (blocked) {
         target = 0;

@@ -1,5 +1,5 @@
 /**
- * Top-down map editor (editor.html). It edits buildings, green areas and stores of public/maps/<id>/;
+ * Top-down map editor (editor.html). It edits buildings, green areas, water, bare ground and stores of public/maps/<id>/;
  * roads and terrain are shown or left alone. Saving goes through the dev server (see vite.config.ts).
  *
  * Coordinates here are metres (x = east, z = south). map.json stores them times ten, so values are
@@ -10,12 +10,14 @@ import { CELL_ID, CELL_NAME, cellDir, cellUrl } from '../world/cells';
 import { openJapanPicker } from '../ui/japanPicker';
 import { laneWidth } from '../world/lanes';
 import { savedMaps } from '../world/saved';
+import { modelViewer } from './modelViewer';
+import type { Placed } from '../world/Models';
 
 // with no map at all, the game's first screen is where one is got
 savedMaps().then((maps) => maps.length || location.replace('./'));
 
-type Layer = 'building' | 'green' | 'store' | 'road';
-type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'lanes' | Layer;
+type Layer = 'building' | 'green' | 'water' | 'bare' | 'store' | 'road' | 'model';
+type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'detach' | 'lanes' | Layer;
 interface Poly { pts: number[]; h?: number } // x,z pairs; h only on buildings
 interface Store { x: number; z: number; kind: string; name: string }
 /**
@@ -23,7 +25,7 @@ interface Store { x: number; z: number; kind: string; name: string }
  * `raw` is the rest of its map.json entry, carried through unchanged.
  */
 interface Road { a: number; b: number; raw: number[]; w: number; lanes: number; car: boolean; up: number; pts: number[] }
-type Item = Poly | Store | Road;
+type Item = Poly | Store | Road | Placed;
 /** One undoable change: the item at `index` went from `before` to `after` (null = did not exist). */
 interface Op { layer: Layer; index: number; before: Item | null; after: Item | null; also?: Op }
 
@@ -50,8 +52,8 @@ for (const [id, name] of STORE_KINDS) kindSelect.add(new Option(name, id));
 $('japan').textContent = `マップ選択（今: ${CELL_NAME}）`;
 $('japan').onclick = () => openJapanPicker((p) => (location.href = cellUrl(p.id, p.name)));
 
-const items: Record<Layer, Item[]> = { building: [], green: [], store: [], road: [] };
-const show = { photo: true, roads: true, buildings: true, green: true, stores: true };
+const items: Record<Layer, Item[]> = { building: [], green: [], water: [], bare: [], store: [], road: [], model: [] };
+const show = { photo: true, roads: true, buildings: true, green: true, water: true, bare: true, stores: true };
 let half = { x: 700, z: 700 };
 const photo = new Image();
 
@@ -63,6 +65,33 @@ let link: number[] = []; // new road being drawn: it starts on a road, and ends 
 let spaceHeld = false; // pans for as long as it is down, in any mode
 let newHeight = 8; // height of the next building drawn: the last one typed
 const heightInput = $<HTMLInputElement>('height');
+const dialog = $<HTMLDialogElement>('models');
+let placing = ''; // the model that a click on the map puts down
+const chooser = modelViewer($('model-view'), $('model-list'), () => confirmModel());
+function setPlacing(file: string) {
+  placing = file;
+  $('model-name').textContent = file ? `置くモデル: ${file}` : '';
+}
+function openModels() {
+  if (!shapes.size) return status('先に「モデルを取り込む」で GLB ファイルを選んでください。');
+  if (placing) void chooser.choose(placing);
+  dialog.showModal();
+}
+function confirmModel() {
+  if (!chooser.value) return;
+  setPlacing(chooser.value);
+  dialog.close();
+  setMode('model');
+}
+const rotInput = $<HTMLInputElement>('rot'), widthInput = $<HTMLInputElement>('width');
+let newRot = 0, newWidth = 14; // the next model placed gets the last values typed
+const shapes = new Map<string, [number, number]>(); // model file -> width and depth in its own units
+/** The footprint of a placed model on the ground, as x,z pairs (the same way the game turns it). */
+function outline(m: Placed) {
+  const [w, d] = shapes.get(m.file) ?? [1, 1], s = m.width / Math.max(w, d), hx = (w * s) / 2, hz = (d * s) / 2;
+  const turn = ((m.rot ?? 0) * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+  return [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].flatMap(([x, z]) => [m.x + x * cos + z * sin, m.z - x * sin + z * cos]);
+}
 const mouse = { x: 0, z: 0 };
 
 const undoStack: Op[] = [];
@@ -76,6 +105,8 @@ let loaded = false;
 const nodes: number[] = []; // road junctions, x,z pairs as in map.json but in metres; cuts add to the end
 let mapNodes = 0; // how many of them came from the file
 let fileRoads = 0; // roads in the file as last read or written: a save from an out-of-date page is refused
+let fileWater = 0; // water outlines in the file, to notice that it was changed under this page
+let fileBare = 0; // and the pieces of bare ground
 const dirty = () => (undoStack.at(-1) ?? null) !== savedAt;
 
 // ------------------------------------------------------------------ geometry
@@ -99,10 +130,11 @@ function wound(p: number[]) {
   for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
   return out;
 }
-const layerShown = (l: Layer) => (l === 'building' ? show.buildings : l === 'green' ? show.green : show.stores);
+const layerShown = (l: Layer) => (l === 'model' ? true : l === 'building' ? show.buildings : l === 'green' ? show.green : l === 'water' ? show.water : l === 'bare' ? show.bare : show.stores);
 
-/** Topmost item under the pointer: stores, then buildings, then green areas. */
+/** Topmost item under the pointer: stores, then buildings, then green areas, then bare ground, then water. */
 function pick(x: number, z: number): { layer: Layer; index: number } | null {
+  for (let i = items.model.length - 1; i >= 0; i--) if (inside(outline(items.model[i] as Placed), x, z)) return { layer: 'model', index: i };
   if (show.stores) {
     const r = 9 / view.scale;
     for (let i = items.store.length - 1; i >= 0; i--) {
@@ -110,7 +142,7 @@ function pick(x: number, z: number): { layer: Layer; index: number } | null {
       if (Math.hypot(s.x - x, s.z - z) < r) return { layer: 'store', index: i };
     }
   }
-  for (const layer of ['building', 'green'] as const) {
+  for (const layer of ['building', 'green', 'bare', 'water'] as const) {
     if (!layerShown(layer)) continue;
     for (let i = items[layer].length - 1; i >= 0; i--) if (inside((items[layer][i] as Poly).pts, x, z)) return { layer, index: i };
   }
@@ -118,7 +150,7 @@ function pick(x: number, z: number): { layer: Layer; index: number } | null {
 }
 /** Vertex of the selected polygon under the pointer (as an offset into pts), or -1. */
 function vertexAt(x: number, z: number) {
-  if (!selected || selected.layer === 'store') return -1;
+  if (!selected || selected.layer === 'store' || selected.layer === 'model') return -1;
   const p = (items[selected.layer][selected.index] as Poly).pts, r = 7 / view.scale;
   for (let i = 0; i < p.length; i += 2) if (Math.hypot(p[i] - x, p[i + 1] - z) < r) return i;
   return -1;
@@ -207,6 +239,49 @@ function finishLink() {
   refresh();
 }
 
+/**
+ * What a click at (x, z) would take out of a junction: the road under the pointer and, so that a street running
+ * through stays in one piece, its straight continuation on the far side. Null where nothing is joined.
+ */
+function detachAt(x: number, z: number) {
+  const k = roadAt(x, z);
+  if (k < 0) return null;
+  const roads = items.road as Road[], r = roads[k];
+  const node = Math.hypot(r.pts[0] - x, r.pts[1] - z) <= Math.hypot(r.pts.at(-2)! - x, r.pts.at(-1)! - z) ? r.a : r.b;
+  const here = roads.flatMap((o, i) => (o.a === node || o.b === node ? [i] : []));
+  if (here.length < 2) return null;
+  // which way a road leaves the junction
+  const away = (o: Road) => {
+    const p = o.pts, n = p.length;
+    const [dx, dz] = o.a === node ? [p[2] - p[0], p[3] - p[1]] : [p[n - 4] - p[n - 2], p[n - 3] - p[n - 1]];
+    const len = Math.hypot(dx, dz) || 1;
+    return [dx / len, dz / len];
+  };
+  const [ux, uz] = away(r);
+  let next = -1, best = -0.82; // within 35 degrees of straight on
+  for (const i of here) {
+    const [vx, vz] = away(roads[i]), dot = ux * vx + uz * vz;
+    if (i !== k && roads[i].car === r.car && dot < best) [next, best] = [i, dot];
+  }
+  // one street in two pieces is not a junction; two roads meeting at an angle can still be pulled apart
+  if (here.length === 2 && next >= 0) return null;
+  return { node, roads: next >= 0 ? [k, next] : [k] };
+}
+/** Give those roads a junction of their own, in the same place: they no longer meet the others. */
+function detach(x: number, z: number) {
+  const hit = detachAt(x, z);
+  if (!hit) return status('ここには、ほかの道との接続がありません。');
+  const node = nodes.length / 2;
+  nodes.push(nodes[hit.node * 2], nodes[hit.node * 2 + 1]);
+  let op: Op | undefined;
+  for (const i of hit.roads) {
+    const r = items.road[i] as Road;
+    op = { layer: 'road', index: i, before: r, after: { ...r, a: r.a === hit.node ? node : r.a, b: r.b === hit.node ? node : r.b }, also: op };
+  }
+  commit(op!.layer, op!.index, op!.before, op!.after, op!.also); // one step to undo
+  status('接続を外しました。');
+}
+
 /** The road or footpath under the pointer, or -1. `car` limits the search to one of the two. */
 function roadAt(x: number, z: number, car?: boolean) {
   let best = -1, bd = Infinity;
@@ -278,7 +353,7 @@ function removeSelected() {
   if (selected) commit(selected.layer, selected.index, items[selected.layer][selected.index], null);
 }
 function finishDraft() {
-  if ((mode === 'building' || mode === 'green') && draft.length >= 6) {
+  if ((mode === 'building' || mode === 'green' || mode === 'water' || mode === 'bare') && draft.length >= 6) {
     const pts = wound(draft.map(round));
     commit(mode, items[mode].length, null, mode === 'building' ? { h: newHeight, pts } : { pts });
   }
@@ -325,6 +400,16 @@ function draw() {
   ctx.lineWidth = 1;
   ctx.strokeRect(left, top, half.x * 2 * view.scale, half.z * 2 * view.scale);
 
+  if (show.water) {
+    ctx.fillStyle = 'rgba(40, 130, 255, 0.35)';
+    ctx.strokeStyle = '#4aa3ff';
+    for (const g of items.water as Poly[]) { trace(g.pts, true); ctx.fill('evenodd'); ctx.stroke(); } // even-odd as in the game: islands stay land
+  }
+  if (show.bare) {
+    ctx.fillStyle = 'rgba(165, 115, 60, 0.6)';
+    ctx.strokeStyle = '#d9a066';
+    for (const g of items.bare as Poly[]) { trace(g.pts, true); ctx.fill(); ctx.stroke(); }
+  }
   if (show.green) {
     ctx.fillStyle = 'rgba(70, 200, 90, 0.3)';
     ctx.strokeStyle = '#57d46e';
@@ -362,7 +447,7 @@ function draw() {
       }
     }
     // the joints, so it shows where one piece ends and the next begins
-    if (mode === 'road' || mode === 'cut' || mode === 'erase' || mode === 'join') {
+    if (mode === 'road' || mode === 'cut' || mode === 'erase' || mode === 'join' || mode === 'detach') {
       ctx.fillStyle = '#20c8ff';
       for (const r of items.road as Road[])
         for (const i of [0, r.pts.length - 2]) {
@@ -383,6 +468,24 @@ function draw() {
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(x, y, 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      if (mode === 'detach') {
+        const hit = detachAt(mouse.x, mouse.z);
+        if (hit) {
+          ctx.strokeStyle = 'rgba(255, 210, 60, 0.95)'; // what a click would separate from the rest
+          for (const k of hit.roads) {
+            const r = items.road[k] as Road;
+            ctx.lineWidth = Math.max(3, r.w * view.scale * 0.8);
+            trace(r.pts, false);
+            ctx.stroke();
+          }
+          const [x, y] = toScreen(nodes[hit.node * 2], nodes[hit.node * 2 + 1]);
+          ctx.strokeStyle = 'rgba(255, 40, 40, 0.95)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(x, y, 9, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
@@ -411,8 +514,8 @@ function draw() {
   }
   if (show.buildings) {
     ctx.lineWidth = 1;
-    ctx.fillStyle = 'rgba(80, 140, 255, 0.32)';
-    ctx.strokeStyle = '#8db4ff';
+    ctx.fillStyle = 'rgba(170, 80, 255, 0.35)';
+    ctx.strokeStyle = '#c99bff';
     for (const b of items.building as Poly[]) { trace(b.pts, true); ctx.fill(); ctx.stroke(); }
   }
   if (show.stores) {
@@ -431,7 +534,33 @@ function draw() {
     }
   }
 
-  if (selected) {
+  // models: the ground they cover, and an arrow out of their front
+  ctx.font = '12px "Yu Gothic UI", Meiryo, sans-serif';
+  items.model.forEach((item, i) => {
+    const m = item as Placed, p = outline(m), on = selected?.layer === 'model' && selected.index === i;
+    trace(p, true);
+    ctx.fillStyle = 'rgba(255, 90, 60, 0.35)';
+    ctx.fill();
+    ctx.lineWidth = on ? 3 : 1.5;
+    ctx.strokeStyle = on ? '#ffd23c' : '#ff7a5c';
+    ctx.stroke();
+    const [cx, cy] = toScreen(m.x, m.z), [fx, fy] = toScreen((p[4] + p[6]) / 2, (p[5] + p[7]) / 2);
+    const dx = fx - cx, dy = fy - cy, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(fx + ux * 12, fy + uy * 12);
+    ctx.moveTo(fx + ux * 4 - uy * 6, fy + uy * 4 + ux * 6);
+    ctx.lineTo(fx + ux * 12, fy + uy * 12);
+    ctx.lineTo(fx + ux * 4 + uy * 6, fy + uy * 4 - ux * 6);
+    ctx.stroke();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(m.file, cx + 9, cy - 6);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(m.file, cx + 9, cy - 6);
+  });
+
+  if (selected && selected.layer !== 'model') {
     const it = items[selected.layer][selected.index];
     ctx.strokeStyle = '#ffd23c';
     ctx.lineWidth = 2.5;
@@ -480,9 +609,10 @@ function refresh() {
   if (selected) {
     const it = items[selected.layer][selected.index];
     if (selected.layer === 'store') info = `店: ${kindName((it as Store).kind)}`;
+    else if (selected.layer === 'model') info = `モデル: ${(it as Placed).file}`;
     else {
       const n = (it as Poly).pts.length / 2;
-      info = selected.layer === 'building' ? `建物 ・ 頂点 ${n}` : `緑地\n頂点 ${n}`;
+      info = selected.layer === 'building' ? `建物 ・ 頂点 ${n}` : `${selected.layer === 'water' ? '水面' : selected.layer === 'bare' ? '更地' : '緑地'}\n頂点 ${n}`;
     }
   }
   $('info').textContent = info;
@@ -490,6 +620,10 @@ function refresh() {
   const building = selected?.layer === 'building' ? (items.building[selected.index] as Poly) : null;
   $('height-row').hidden = !building && mode !== 'building';
   heightInput.value = String(building ? building.h : newHeight);
+  const model = selected?.layer === 'model' ? (items.model[selected.index] as Placed) : null;
+  $('model-row').hidden = !model && mode !== 'model';
+  rotInput.value = String(model ? model.rot ?? 0 : newRot);
+  widthInput.value = String(model ? model.width : newWidth);
   document.title = (dirty() ? '● ' : '') + 'マップエディタ';
   showCursor();
   draw();
@@ -528,7 +662,7 @@ canvas.addEventListener('pointerdown', (e) => {
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY };
     return;
   }
-  if (mode === 'building' || mode === 'green') {
+  if (mode === 'building' || mode === 'green' || mode === 'water' || mode === 'bare') {
     if (draft.length >= 6 && Math.hypot(draft[0] - x, draft[1] - z) < 9 / view.scale) return finishDraft();
     // the second press of a double click lands on the same spot
     if (!draft.length || Math.hypot(draft.at(-2)! - x, draft.at(-1)! - z) > 3 / view.scale) draft.push(x, z);
@@ -578,6 +712,11 @@ canvas.addEventListener('pointerdown', (e) => {
     }
     return;
   }
+  if (mode === 'detach') {
+    if (!show.roads || roadAt(x, z) < 0) drag = { kind: 'pan', sx: e.clientX, sy: e.clientY };
+    else detach(x, z);
+    return;
+  }
   if (mode === 'cut') {
     const k = show.roads ? roadAt(x, z) : -1;
     if (k < 0) drag = { kind: 'pan', sx: e.clientX, sy: e.clientY };
@@ -587,6 +726,11 @@ canvas.addEventListener('pointerdown', (e) => {
   if (mode === 'store') {
     const kind = kindSelect.value;
     commit('store', items.store.length, null, { kind, x: round(x), z: round(z), name: '' });
+    return;
+  }
+  if (mode === 'model' && pick(x, z)?.layer !== 'model') {
+    if (!placing) return openModels();
+    commit('model', items.model.length, null, { file: placing, x: round(x), z: round(z), rot: newRot, width: newWidth });
     return;
   }
   const v = vertexAt(x, z);
@@ -624,8 +768,8 @@ canvas.addEventListener('pointermove', (e) => {
     if (!drag.moved && Math.hypot(dx, dz) * view.scale < 3) return;
     drag.moved = true;
     const it = items[drag.layer][drag.index];
-    if (drag.layer === 'store') {
-      const s = it as Store, b = drag.before as Store;
+    if (drag.layer === 'store' || drag.layer === 'model') {
+      const s = it as Store | Placed, b = drag.before as Store | Placed;
       s.x = round(b.x + dx);
       s.z = round(b.z + dz);
     } else {
@@ -637,7 +781,7 @@ canvas.addEventListener('pointermove', (e) => {
       }
     }
   }
-  if (drag || draft.length || mode === 'cut' || mode === 'erase' || mode === 'join') draw();
+  if (drag || draft.length || mode === 'cut' || mode === 'erase' || mode === 'join' || mode === 'detach') draw();
 });
 
 const endDrag = () => {
@@ -650,7 +794,7 @@ canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 
 canvas.addEventListener('dblclick', (e) => {
-  if (mode !== 'select' || !selected || selected.layer === 'store') return;
+  if (mode !== 'select' || !selected || selected.layer === 'store' || selected.layer === 'model') return;
   const [x, z] = toWorld(e.offsetX, e.offsetY);
   const { layer, index } = selected, before = items[layer][index] as Poly, p = before.pts;
   for (let i = 0; i < p.length; i += 2) {
@@ -689,27 +833,31 @@ window.addEventListener('keydown', (e) => {
     else if (key === 'y' || key === 'z') { e.preventDefault(); redo(); }
     return;
   }
-  if (e.target instanceof HTMLSelectElement) return;
+  if (dialog.open || e.target instanceof HTMLSelectElement) return;
   if (e.code === 'Space') {
     e.preventDefault(); // not a press of the focused button, not a scroll
     spaceHeld = true;
     showCursor();
     return;
   }
-  if (e.target === heightInput) {
-    if (key === 'enter') heightInput.blur();
+  if (e.target instanceof HTMLInputElement && e.target.type === 'number') {
+    if (key === 'enter') e.target.blur();
     return;
   }
   if (key === 'h') setMode('pan');
   else if (key === 'v') setMode('select');
   else if (key === 'b') setMode('building');
   else if (key === 'g') setMode('green');
+  else if (key === 'w') setMode('water');
+  else if (key === 'a') setMode('bare');
   else if (key === 's') setMode('store');
   else if (key === 'r') setMode('road');
   else if (key === 'c') setMode('cut');
   else if (key === 'x') setMode('erase');
   else if (key === 'j') setMode('join');
+  else if (key === 'u') setMode('detach');
   else if (key === 'l') setMode('lanes');
+  else if (key === 'm') openModels();
   else if (key === 'enter') { e.preventDefault(); if (link.length) finishLink(); else finishDraft(); }
   else if (key === 'escape') { draft = []; link = []; selected = null; refresh(); }
   else if (key === 'backspace' && draft.length) { draft.length -= 2; draw(); }
@@ -727,7 +875,7 @@ window.addEventListener('keyup', (e) => {
 });
 window.addEventListener('blur', releaseSpace);
 
-for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-mode]')) b.onclick = () => setMode(b.dataset.mode as Mode);
+for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-mode]')) b.onclick = () => (b.dataset.mode === 'model' ? openModels() : setMode(b.dataset.mode as Mode));
 for (const c of document.querySelectorAll<HTMLInputElement>('[data-layer]'))
   c.onchange = () => {
     show[c.dataset.layer as keyof typeof show] = c.checked;
@@ -744,6 +892,92 @@ heightInput.onchange = () => {
     }
   }
   refresh();
+};
+/** The direction and size of the selected model, or of the next one placed. */
+const reshape = (field: 'rot' | 'width', value: number) => {
+  if (selected?.layer === 'model') {
+    const before = items.model[selected.index] as Placed;
+    if (before[field] !== value) return commit('model', selected.index, before, { ...before, [field]: value });
+  }
+  refresh();
+};
+rotInput.onchange = () => {
+  const typed = Number(rotInput.value);
+  if (rotInput.value && Number.isFinite(typed)) newRot = ((round(typed) % 360) + 360) % 360;
+  reshape('rot', newRot);
+};
+widthInput.onchange = () => {
+  const typed = Number(widthInput.value);
+  if (widthInput.value && Number.isFinite(typed)) newWidth = Math.max(0.5, Math.min(300, round(typed)));
+  reshape('width', newWidth);
+};
+async function listModels(choose?: string) {
+  const list: { file: string; w: number; d: number }[] = await (await fetch('/__models/list', { cache: 'no-store' })).json();
+  shapes.clear();
+  for (const m of list) shapes.set(m.file, [m.w, m.d]);
+  void chooser.show(list.map((m) => m.file), choose); // the pictures fill in as they are drawn
+  draw();
+}
+$('model-ok').onclick = confirmModel;
+$('model-cancel').onclick = () => dialog.close();
+// the name under the pictures follows the one highlighted
+$('model-list').addEventListener('click', () => ($('model-title').textContent = chooser.value));
+dialog.addEventListener('toggle', () => ($('model-title').textContent = chooser.value));
+const fileInput = $<HTMLInputElement>('model-input');
+$('import').onclick = () => fileInput.click();
+/**
+ * Sends a file to the dev server. The bar fills while it is sent; while the server works on it there is nothing to
+ * measure, so the bar just moves and the seconds are counted.
+ */
+function upload(file: File) {
+  const bar = $<HTMLProgressElement>('bar'), text = $('progress-text'), button = $<HTMLButtonElement>('import');
+  const started = Date.now();
+  let sent = 0;
+  const tell = () => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    text.textContent = sent < 1 ? `ファイルを送っています… ${Math.round(sent * 100)}%` : `軽くして圧縮しています…（${seconds}秒経過）`;
+    if (sent < 1) bar.value = sent * 100;
+    else bar.removeAttribute('value'); // a moving bar: no telling how far along
+  };
+  $('progress').hidden = false;
+  button.disabled = true;
+  tell();
+  const timer = setInterval(tell, 500);
+  return new Promise<{ file: string; before: number; after: number }>((done, failed) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `/__models/import?name=${encodeURIComponent(file.name)}`);
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => {
+      if (e.lengthComputable) sent = e.loaded / e.total;
+      tell();
+    };
+    x.upload.onload = () => {
+      sent = 1;
+      tell();
+    };
+    x.onload = () => (x.status === 200 ? done(JSON.parse(x.responseText)) : failed(new Error(x.responseText || x.statusText)));
+    x.onerror = () => failed(new Error('開発サーバーに送れませんでした'));
+    x.send(file);
+  }).finally(() => {
+    clearInterval(timer);
+    $('progress').hidden = true;
+    button.disabled = false;
+  });
+}
+fileInput.onchange = async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!file) return;
+  status('');
+  try {
+    const done = await upload(file);
+    await listModels(done.file);
+    setPlacing(done.file);
+    setMode('model');
+    status(`取り込みました。\n三角形 ${done.before} → ${done.after}\n地図をクリックすると置きます。`);
+  } catch (err) {
+    status('取り込めませんでした: ' + (err as Error).message, true);
+  }
 };
 $('undo').onclick = undo;
 $('redo').onclick = redo;
@@ -767,6 +1001,36 @@ function showSide(to: number) {
 // ▶ walks round to the right of the view (south, east, north, west), ◀ to the left
 $('prev-side').onclick = () => showSide(side + 1);
 $('next-side').onclick = () => showSide(side - 1);
+// the photo can be magnified with the wheel and dragged about; turning keeps the same part in view
+const zoom = { k: 1, x: 0, y: 0 };
+function showZoom() {
+  const { clientWidth: w, clientHeight: h } = $('stage');
+  zoom.x = Math.min(0, Math.max(w * (1 - zoom.k), zoom.x)); // never past the edges of the picture
+  zoom.y = Math.min(0, Math.max(h * (1 - zoom.k), zoom.y));
+  $('photo').style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.k})`;
+}
+function resetZoom() {
+  Object.assign(zoom, { k: 1, x: 0, y: 0 });
+  showZoom();
+}
+$('stage').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const box = $('stage').getBoundingClientRect(), mx = e.clientX - box.left, my = e.clientY - box.top;
+  const k = Math.min(6, Math.max(1, zoom.k * Math.exp(-e.deltaY * 0.0015))), by = k / zoom.k;
+  Object.assign(zoom, { k, x: mx - (mx - zoom.x) * by, y: my - (my - zoom.y) * by }); // about the pointer
+  showZoom();
+}, { passive: false });
+$('photo').addEventListener('pointerdown', (e) => {
+  e.preventDefault(); // or the browser drags the image itself
+  $('photo').setPointerCapture(e.pointerId);
+});
+$('photo').addEventListener('pointermove', (e) => {
+  if (!$('photo').hasPointerCapture(e.pointerId)) return;
+  zoom.x += e.movementX;
+  zoom.y += e.movementY;
+  showZoom();
+});
+$('photo').addEventListener('dblclick', resetZoom);
 function closePhoto() {
   camera?.remove();
   camera = null;
@@ -788,7 +1052,9 @@ $('shoot').onclick = async () => {
   const span = Math.max(60, Math.min(500, canvas.clientWidth / view.scale));
   camera = document.createElement('iframe');
   camera.id = 'camera';
-  camera.style.cssText = `width:${canvas.clientWidth}px;height:${canvas.clientHeight}px`;
+  // twice the size shown, so that it stays sharp when magnified
+  camera.style.cssText = `width:${canvas.clientWidth * 2}px;height:${canvas.clientHeight * 2}px`;
+  resetZoom();
   camera.src = `/?cell=${CELL_ID}&shot=${round(view.x)},${round(view.z)},${Math.round(span)}`;
   document.body.append(camera);
   $('stage').classList.add('busy'); // until the pictures arrive
@@ -804,7 +1070,7 @@ window.addEventListener('message', (e) => {
   camera.remove();
   camera = null;
   $('stage').hidden = false;
-  status('撮影しました。');
+  status('撮影しました。\nホイールで拡大・縮小、ドラッグで移動できます。');
 });
 $('close-photo').onclick = closePhoto;
 window.addEventListener('beforeunload', (e) => {
@@ -823,22 +1089,30 @@ async function save() {
   const roads = items.road as Road[];
   const made = [...new Set(roads.flatMap((r) => [r.a, r.b]).filter((n) => n >= mapNodes))].sort((a, b) => a - b);
   const id = (n: number) => (n < mapNodes ? n : mapNodes + made.indexOf(n));
-  const count = roads.length;
+  const count = roads.length, water = items.water.length, bare = items.bare.length;
   const nodeList = [...nodes.slice(0, mapNodes * 2), ...made.flatMap((n) => [nodes[n * 2], nodes[n * 2 + 1]])];
   const body = JSON.stringify({
     base: fileRoads,
+    waterBase: fileWater,
+    bareBase: fileBare,
     buildings: (items.building as Poly[]).map((b) => [Math.round(b.h! * 10), ten(b.pts)]),
     green: (items.green as Poly[]).map((g) => ten(g.pts)),
+    water: (items.water as Poly[]).map((g) => ten(g.pts)),
+    bare: (items.bare as Poly[]).map((g) => ten(g.pts)),
     stores: (items.store as Store[]).map((s) => [s.kind, s.x, s.z, s.name]),
     nodes: ten(nodeList),
+    models: items.model,
     edges: roads.map((r) => [id(r.a), id(r.b), ...r.raw, ten(r.pts), r.up, ...(r.lanes ? [r.lanes] : [])]),
   });
   status('保存中…');
   try {
     const r = await fetch(`/__editor/save?cell=${CELL_ID}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (r.status === 409) throw new Error('この画面を開いた後で、地図が変わっています。\nページを再読み込みしてから、もう一度編集してください。');
     if (!r.ok) throw new Error((await r.text()) || r.statusText);
     savedAt = top;
     fileRoads = count;
+    fileWater = water;
+    fileBare = bare;
     status('保存しました。\nゲームを再読み込みすると反映されます。');
   } catch (err) {
     status('保存できませんでした: ' + (err as Error).message, true);
@@ -863,13 +1137,19 @@ async function load() {
   items.road = map.edges.map((e: any[]) => ({ a: e[0], b: e[1], raw: e.slice(2, 7), lanes: e[9] ?? 0, w: e[9] ? laneWidth(e[9], !!e[6]) : e[3] / 10, car: !!e[4], up: e[8] ?? 0, pts: metres(e[7]) }));
   items.building = map.buildings.map((b: any[]) => ({ h: b[0] / 10, pts: metres(b[1]) }));
   items.green = map.green.map((g: number[]) => ({ pts: metres(g) }));
+  items.water = (map.water ?? []).map((g: number[]) => ({ pts: metres(g) }));
+  items.bare = (map.bare ?? []).map((g: number[]) => ({ pts: metres(g) }));
   items.store = stores.map((s: any[]) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] ?? '' }));
+  items.model = await fetch('/' + cellDir() + 'models.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => []);
+  await listModels();
   photo.onload = () => draw();
   photo.src = `/${cellDir()}ground.jpg`;
   fileRoads = items.road.length;
+  fileWater = items.water.length;
+  fileBare = items.bare.length;
   loaded = true;
   view.scale = Math.min(canvas.clientWidth / (half.x * 2), canvas.clientHeight / (half.z * 2)) * 0.95;
-  status(`読み込みました。\n建物 ${items.building.length} ・ 緑地 ${items.green.length} ・ 店 ${items.store.length}`);
+  status(`読み込みました。\n建物 ${items.building.length} ・ 緑地 ${items.green.length} ・ 水面 ${items.water.length} ・ 更地 ${items.bare.length} ・ 店 ${items.store.length}`);
   refresh();
 }
 

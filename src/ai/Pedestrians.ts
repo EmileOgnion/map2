@@ -3,6 +3,7 @@ import type { Game } from '../Game';
 import { Character, randomOutfit } from '../entities/Character';
 import type { Edge } from '../world/WorldData';
 import { angleDiff, rand } from '../config';
+import { deckAt } from '../world/decks';
 
 export interface Ped {
   char: Character;
@@ -48,6 +49,7 @@ export class Pedestrians {
   private offset(p: Ped) {
     const e = p.edge;
     if (e.k >= 5) return p.lat * e.w * 0.35; // pedestrian streets and paths: anywhere across
+    if (e.deck) return p.side * Math.max(0.4, e.w / 2 - 0.7); // on an elevated road: within the deck
     return p.side * (e.k <= 2 ? e.w / 2 + 1.3 : Math.max(0.4, e.w / 2 - 0.7)); // beside the carriageway
   }
 
@@ -56,6 +58,7 @@ export class Pedestrians {
    * is on: nobody heads for the traffic. They still cross where their way goes over to the other side.
    */
   private kerbside(p: Ped, x: number, z: number) {
+    if (p.edge.deck) return { x, z }; // the pavement beside it would be in the air
     for (let k = 0; k < 2; k++) { // twice: the other half of a dual carriageway may be right there
       const h = this.game.city.nearestRoad(x, z, (e) => e.car && !e.motorway && (e.k <= 2 || e.lanes > 0), 20);
       if (!h || h.dist >= h.edge.w / 2 + 0.3) break;
@@ -69,6 +72,7 @@ export class Pedestrians {
 
   /** Walking along a main road's carriageway (a bend, a cut corner), not across it: drift out to the kerb. */
   private keepOff(p: Ped, dt: number) {
+    if (p.edge.deck) return;
     const h = this.game.city.nearestRoad(p.pos.x, p.pos.z, (e) => e.car && !e.motorway && (e.k <= 2 || e.lanes > 0), 20);
     if (!h || h.dist >= h.edge.w / 2 || Math.abs(Math.sin(p.heading) * h.dx + Math.cos(p.heading) * h.dz) < 0.87) return;
     const side = Math.sign((p.pos.x - h.x) * h.dz - (p.pos.z - h.z) * h.dx) || p.side;
@@ -83,7 +87,7 @@ export class Pedestrians {
     const dx = q[i1 * 2] - q[i0 * 2], dz = q[i1 * 2 + 1] - q[i0 * 2 + 1], l = Math.hypot(dx, dz) || 1;
     let off = this.offset(p);
     let x = q[i * 2] + (dz / l) * off, z = q[i * 2 + 1] - (dx / l) * off;
-    if (this.game.city.collision.pointBlocked(x, 0, z, 0.3)) {
+    if (!p.edge.deck && this.game.city.collision.pointBlocked(x, 0, z, 0.3)) {
       // a building hugs the road here: walk at the kerb instead
       off = Math.sign(off) * (p.edge.k <= 2 || p.edge.lanes ? p.edge.w / 2 + 0.4 : Math.max(0.3, p.edge.w / 2 - 0.6));
       x = q[i * 2] + (dz / l) * off;
@@ -190,6 +194,11 @@ export class Pedestrians {
     }
   }
 
+  /** What the pedestrian stands on: the ground, or the deck of the elevated road they are walking. */
+  private height(p: Ped) {
+    return this.game.city.roadHeight(p.pos.x, p.pos.z, deckAt(p.edge, p.pos.x, p.pos.z));
+  }
+
   update(dt: number) {
     const g = this.game, pl = g.player;
     const car = pl.vehicle;
@@ -212,7 +221,7 @@ export class Pedestrians {
         p.vx *= k;
         p.vz *= k;
         if ((p.t -= dt) <= 0) this.respawn(p, 80, 190);
-        grp.position.set(p.pos.x, g.city.roadHeight(p.pos.x, p.pos.z), p.pos.z);
+        grp.position.set(p.pos.x, (p.pos.y = this.height(p)), p.pos.z);
         continue;
       }
 
@@ -238,9 +247,10 @@ export class Pedestrians {
       }
 
       // vehicles: fast ones knock pedestrians down, slow ones shove them aside
+      p.pos.y = this.height(p);
       for (const v of g.vehicles) {
         const vdx = p.pos.x - v.pos.x, vdz = p.pos.z - v.pos.z;
-        if (vdx * vdx + vdz * vdz > 14) continue;
+        if (vdx * vdx + vdz * vdz > 14 || Math.abs(p.pos.y - v.pos.y) > 2.5) continue;
         for (let i = 0; i < 2; i++) {
           v.circle(i, c);
           let nx = p.pos.x - c.x, nz = p.pos.z - c.z;
@@ -271,7 +281,7 @@ export class Pedestrians {
         }
       }
 
-      grp.position.set(p.pos.x, g.city.roadHeight(p.pos.x, p.pos.z), p.pos.z);
+      grp.position.set(p.pos.x, (p.pos.y = this.height(p)), p.pos.z);
       grp.rotation.y = p.heading;
       p.char.lod(g.camera.position.distanceTo(grp.position));
       if (far < 90) p.char.animate(dt, speed);
