@@ -179,7 +179,9 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
     // side streets along the way pass underneath: only the end of the stretch comes down to meet them
     // (a road comes down onto a road; a footbridge may also come down onto a path)
     const car = es.some((e) => e.car);
-    if (es.length === 1 && data.adj[n].some((id) => !data.edges[id].bridge && (data.edges[id].car || !car))) {
+    const inside = Math.abs(data.nodes[n * 2]) < data.hx - 5 && Math.abs(data.nodes[n * 2 + 1]) < data.hz - 5; // not carrying on into the next map
+    const deadEnd = !car && inside && data.adj[n].length === 1;
+    if (es.length === 1 && (deadEnd || data.adj[n].some((id) => !data.edges[id].bridge && (data.edges[id].car || !car)))) {
       anchors.add(n);
       far.set(n, ramps.get(n)?.length ?? 0); // as good as that far from the ground already
       level.set(n, ground(data.nodes[n * 2], data.nodes[n * 2 + 1]));
@@ -273,6 +275,55 @@ export function buildDecks(data: WorldData, ground: (x: number, z: number) => nu
   }
   for (const [n, r] of ramps) if (anchors.has(n)) for (const { e } of r.path) e.bridge ||= r.layer;
   smoothExpressways(data, ground, over, crossings);
+}
+
+const PATH_GRADE = 0.2; // steps and ramps up to a footbridge
+
+/**
+ * Make paths meet what they join. Where a footbridge or an elevated road is up in the air at a junction, each path
+ * there, on the ground or on a lower deck, climbs to it, but where a path crosses a road on the ground it stays
+ * down. Call once the ground has its final shape: water lowers and raises it after the decks are built.
+ */
+export function joinPaths(data: WorldData, ground: (x: number, z: number) => number) {
+  const top = new Map<number, number>(); // node -> the height to be reached there
+  const todo: number[] = [];
+  // worked out before any path is given a deck: these points stay on the ground
+  const crossing = new Set<number>();
+  for (const e of data.edges) if (e.car && !e.deck) crossing.add(e.a).add(e.b);
+  // and so does a dead end inside the map: a path leading up to nowhere would hang in the air
+  data.adj.forEach((ids, n) => {
+    if (ids.length === 1 && Math.abs(data.nodes[n * 2]) < data.hx - 5 && Math.abs(data.nodes[n * 2 + 1]) < data.hz - 5) crossing.add(n);
+  });
+  const reach = (n: number, h: number) => {
+    if (crossing.has(n)) return;
+    if (h <= (top.get(n) ?? ground(data.nodes[n * 2], data.nodes[n * 2 + 1])) + 0.05) return;
+    top.set(n, h);
+    todo.push(n);
+  };
+  for (const e of data.edges) {
+    if (!e.deck || e.motorway) continue; // nobody walks up to an expressway
+    const { step, y } = e.deck;
+    if (!e.car) for (let i = 0; i < y.length; i++) y[i] = Math.max(y[i], ground(...pointAlong(e, i * step)));
+    reach(e.a, y[0]);
+    reach(e.b, y[y.length - 1]);
+  }
+  for (let q = 0; q < todo.length; q++)
+    for (const id of data.adj[todo[q]]) {
+      const e = data.edges[id];
+      if (!e.car) reach(e.a === todo[q] ? e.b : e.a, top.get(todo[q])! - PATH_GRADE * e.len);
+    }
+  for (const e of data.edges) {
+    const a = top.get(e.a) ?? -Infinity, b = top.get(e.b) ?? -Infinity;
+    if (e.car || (a === -Infinity && b === -Infinity)) continue;
+    const count = e.deck ? e.deck.y.length - 1 : Math.max(1, Math.ceil(e.len / STEP)), step = e.len / count;
+    // down to a crossing within this path, steeper than usual if it has to be
+    const slope = (h: number, end: number) => (crossing.has(end) ? Math.max(PATH_GRADE, (h - ground(data.nodes[end * 2], data.nodes[end * 2 + 1])) / (e.len || 1)) : PATH_GRADE);
+    const ka = slope(a, e.b), kb = slope(b, e.a);
+    const y = Float32Array.from({ length: count + 1 }, (_v, i) =>
+      Math.max(e.deck?.y[i] ?? ground(...pointAlong(e, i * step)), a - ka * i * step, b - kb * (e.len - i * step)));
+    e.deck = { step, y };
+    e.bridge ||= 1;
+  }
 }
 
 const MOTORWAY_GRADE = 0.05;

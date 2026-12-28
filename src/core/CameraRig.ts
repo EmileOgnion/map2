@@ -3,6 +3,9 @@ import { Input } from './Input';
 import { CollisionWorld } from '../world/Collision';
 import { clamp, damp, angleDiff } from '../config';
 
+/** How far below level the first-person view rests, in radians. */
+const FIRST_PITCH = 0.3;
+
 /** Third-person orbit camera with wall avoidance and auto-follow behind vehicles. */
 export class CameraRig {
   yaw = Math.PI;
@@ -15,7 +18,7 @@ export class CameraRig {
   first = localStorage.getItem('view.first') === 'on';
   private heading: number | null = null;
   constructor(readonly camera: THREE.PerspectiveCamera) {
-    if (this.first) this.pitch = 0.02;
+    if (this.first) this.pitch = FIRST_PITCH;
   }
   shake = 0;
   /** Extra distance and focus height for large vehicles (the airliner). */
@@ -34,7 +37,7 @@ export class CameraRig {
   toggle() {
     this.first = !this.first;
     localStorage.setItem('view.first', this.first ? 'on' : 'off');
-    this.pitch = this.first ? 0.02 : 0.28;
+    this.pitch = this.first ? FIRST_PITCH : 0.28;
     this.initialised = false;
     this.camera.near = 0.3;
     this.camera.updateProjectionMatrix();
@@ -50,7 +53,7 @@ export class CameraRig {
       if (this.heading !== null) this.yaw += angleDiff(vehicleHeading, this.heading);
       if (this.idle > 1.2 && Math.abs(speed) > 1.5) {
         this.yaw += angleDiff(vehicleHeading + Math.PI, this.yaw) * (1 - Math.exp(-4 * dt));
-        this.pitch = damp(this.pitch, 0.02, 2, dt);
+        this.pitch = damp(this.pitch, FIRST_PITCH, 2, dt);
       }
     }
     this.heading = vehicleHeading;

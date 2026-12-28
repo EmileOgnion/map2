@@ -1,4 +1,4 @@
-import { buildDecks, deckY } from './decks';
+import { buildDecks, deckY, joinPaths } from './decks';
 import { CELL_NAME } from './cells';
 import * as THREE from '../engine';
 import { mergeGeometries } from '../engine';
@@ -165,6 +165,7 @@ export class City {
     const surveyed = { ...data, dem: data.dem.slice() };
     buildDecks(data, H);
     const water = waterMesh(data); // shapes the ground, so before anything is draped on it
+    joinPaths(data, H); // after the water has had its say about the ground
 
     const photo = new THREE.Texture(data.ground);
     photo.colorSpace = THREE.SRGBColorSpace;
@@ -296,12 +297,26 @@ export class City {
     const rb = mats.map(() => new GeoBuilder());
     const tmp: number[] = [];
     for (const e of data.edges) {
+      const p = e.pts;
+      // spatial hash of segments for nearest-road queries
+      for (let i = 0; i < p.length - 2; i += 2) {
+        const steps = Math.max(1, Math.ceil(Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) / 30));
+        for (let s = 0; s <= steps; s++) {
+          const k = this.cellKey(p[i] + ((p[i + 2] - p[i]) * s) / steps, p[i + 1] + ((p[i + 3] - p[i + 1]) * s) / steps);
+          let list = this.segHash.get(k);
+          if (!list) this.segHash.set(k, (list = []));
+          const code = e.id * 4096 + i / 2;
+          if (list[list.length - 1] !== code) list.push(code);
+        }
+      }
+    }
+    for (const e of data.edges) {
       const b = rb[e.lanes ? lanedMat(e) : e.k >= 6 ? 4 : e.k === 5 ? 3 : e.k >= 3 ? 2 : e.oneway ? (e.w >= 6 ? 1 : 2) : 0];
       // resample so the ribbon follows the terrain
       tmp.length = 0;
       const p = e.pts;
       for (let i = 0; i < p.length - 2; i += 2) {
-        const sx = p[i + 2] - p[i], sz = p[i + 3] - p[i + 1], n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / 5));
+        const sx = p[i + 2] - p[i], sz = p[i + 3] - p[i + 1], n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / (e.car ? 5 : 1.5))); // paths are cut where roads run
         for (let s = 0; s < n; s++) tmp.push(p[i] + (sx * s) / n, p[i + 1] + (sz * s) / n);
       }
       tmp.push(p[p.length - 2], p[p.length - 1]);
@@ -321,7 +336,9 @@ export class City {
         const ly = (deck ?? H(lx, lz)) + lift, ry = (deck ?? H(rx, rz)) + lift;
         const L = b.vert(lx, ly, lz, 0, 1, 0, 0, run / 10, white);
         const R = b.vert(rx, ry, rz, 0, 1, 0, 1, run / 10, white);
-        if (i > 0) b.quad(prevL, prevR, R, L);
+        // a road has priority: no path is drawn on it (one well above or below it still is)
+        const hidden = i > 0 && !e.car && this.onCarRoad((x + tmp[i * 2 - 2]) / 2, (z + tmp[i * 2 - 1]) / 2, (ly + ry) / 2 - lift, half);
+        if (i > 0 && !hidden) b.quad(prevL, prevR, R, L);
         prevL = L; prevR = R;
         // keep the ground under this stretch of road below its surface
         const curL = [lx, ly, lz], curR = [rx, ry, rz];
@@ -338,17 +355,6 @@ export class City {
             }
         }
         lastL = curL; lastR = curR;
-      }
-      // spatial hash of segments for nearest-road queries
-      for (let i = 0; i < p.length - 2; i += 2) {
-        const steps = Math.max(1, Math.ceil(Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]) / 30));
-        for (let s = 0; s <= steps; s++) {
-          const k = this.cellKey(p[i] + ((p[i + 2] - p[i]) * s) / steps, p[i + 1] + ((p[i + 3] - p[i + 1]) * s) / steps);
-          let list = this.segHash.get(k);
-          if (!list) this.segHash.set(k, (list = []));
-          const code = e.id * 4096 + i / 2;
-          if (list[list.length - 1] !== code) list.push(code);
-        }
       }
     }
     terrainGeo!.computeVertexNormals(); // after the road cuttings
@@ -681,6 +687,8 @@ export class City {
         const u = at[k], v = at[k + 1];
         const y0 = deckY(e.deck, u.s) + lift, y1 = deckY(e.deck, v.s) + lift;
         const point = (q: typeof u, y: number, o: number): P => [q.x + q.ox * o, y, q.z + q.oz * o];
+        // a low ramp of a path stops at a road, and so must its sides
+        if (!e.car && this.onCarRoad((u.x + v.x) / 2, (u.z + v.z) / 2, (y0 + y1) / 2 - lift, half)) continue;
         // underside
         face(point(u, y0 - slab, -half), point(u, y0 - slab, half), point(v, y1 - slab, half), point(v, y1 - slab, -half), [0, -1, 0]);
         for (const side of [1, -1]) {
@@ -709,24 +717,29 @@ export class City {
     this.group.add(mesh);
   }
 
+  /** Whether a path `half` wide, at height `y` here, would show on a road for cars. */
+  private onCarRoad(x: number, z: number, y: number, half: number) {
+    return this.roadCovers(x, z, y, -1, true, half * 0.6, 2);
+  }
+
   /** Whether some road other than `skip` has its surface at (x, z) close to height `y`. */
-  private roadCovers(x: number, z: number, y: number, skip: number) {
+  private roadCovers(x: number, z: number, y: number, skip: number, carOnly = false, extra = 0, near = 1.5) {
     const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
     for (let i = cx - 1; i <= cx + 1; i++)
       for (let j = cz - 1; j <= cz + 1; j++)
         for (const code of this.segHash.get((i + 512) * 1024 + (j + 512)) ?? []) {
           const id = Math.floor(code / 4096), e = this.data.edges[id], s = (code % 4096) * 2, p = e.pts;
-          if (id === skip) continue;
+          if (id === skip || (carOnly && !e.car)) continue;
           const ex = p[s + 2] - p[s], ez = p[s + 3] - p[s + 1], len2 = ex * ex + ez * ez || 1;
           const t = Math.max(0, Math.min(1, ((x - p[s]) * ex + (z - p[s + 1]) * ez) / len2));
-          if (Math.hypot(x - p[s] - ex * t, z - p[s + 1] - ez * t) > e.w / 2) continue;
+          if (Math.hypot(x - p[s] - ex * t, z - p[s + 1] - ez * t) > e.w / 2 + extra) continue;
           let h = terrainHeight(this.data, x, z);
           if (e.deck) {
             let along = Math.sqrt(len2) * t;
             for (let k = 0; k < s; k += 2) along += Math.hypot(p[k + 2] - p[k], p[k + 3] - p[k + 1]);
             h = deckY(e.deck, along);
           }
-          if (Math.abs(h - y) < 1.5) return true;
+          if (Math.abs(h - y) < near) return true;
         }
     return false;
   }
