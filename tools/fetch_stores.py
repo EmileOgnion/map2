@@ -41,6 +41,7 @@ BRANDS = {
     # supermarkets, discount and drug stores
     'スーパー玉出': 'tamade', '成城石井': 'seijo', 'ドンキホーテ': 'donki', 'ダイソー': 'daiso',
     'スギ薬局': 'sugi', 'ココカラファイン': 'cocokara', 'マツモトキヨシ': 'matsukiyo', 'コクミン': 'kokumin', 'ダイコクドラッグ': 'daikoku',
+    'クリエイトsd': 'createsd', 'クリエイトｓｄ': 'createsd', 'クリエイトエスディー': 'createsd', 'createsd': 'createsd',
     # banks and the post office
     '三菱ufj銀行': 'mufg', 'りそな銀行': 'resona', 'みずほ銀行': 'mizuho', '三井住友銀行': 'smbc', '関西みらい銀行': 'kansaimirai',
     '日本郵便': 'post', '郵便局': 'post',

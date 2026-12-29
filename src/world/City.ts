@@ -85,6 +85,10 @@ function facade(style: number, rng: () => number) {
 
 export type { RoadHit };
 
+const FOREST_AREA = 20000; // m2 of one green area from which it counts as woodland
+const FOREST_SPACING = 400; // m2 of woodland for each tree
+const FOREST_TREES = THREE.LOW_MEM_DEVICE ? 1500 : 3500;
+
 /** One map: terrain, aerial photo, real roads and building footprints, landmarks. */
 export class City {
   readonly group = new THREE.Group();
@@ -388,21 +392,32 @@ export class City {
     // ---------- trees: mapped ones plus a scatter inside parks and temple grounds
     const treeSpots: { x: number; z: number; s: number }[] = [];
     for (let i = 0; i < data.trees.length; i += 2) treeSpots.push({ x: data.trees[i], z: data.trees[i + 1], s: 0.9 + rng() * 0.6 });
-    for (const g of data.green) {
-      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, area = 0;
-      for (let i = 0, j = g.length - 2; i < g.length; j = i, i += 2) {
+    // a green area over FOREST_AREA is woodland: thick with bigger trees, up to FOREST_TREES on the whole map; smaller
+    // ones are parks and grounds, left open
+    const greens = data.green.map((g) => {
+      let area = 0;
+      for (let i = 0, j = g.length - 2; i < g.length; j = i, i += 2) area += g[j] * g[i + 1] - g[i] * g[j + 1];
+      return { g, area: Math.abs(area) / 2 };
+    });
+    const woodland = greens.reduce((sum, { area }) => sum + (area > FOREST_AREA ? area / FOREST_SPACING : 0), 0);
+    const thin = Math.min(1, FOREST_TREES / (woodland || 1));
+    for (const { g, area } of greens) {
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (let i = 0; i < g.length; i += 2) {
         x0 = Math.min(x0, g[i]); x1 = Math.max(x1, g[i]); z0 = Math.min(z0, g[i + 1]); z1 = Math.max(z1, g[i + 1]);
-        area += g[j] * g[i + 1] - g[i] * g[j + 1];
       }
-      const want = Math.min(70, Math.floor(Math.abs(area) / 2 / 260));
+      const forest = area > FOREST_AREA;
+      const want = forest ? Math.floor((area / FOREST_SPACING) * thin) : Math.min(70, Math.floor(area / 260));
+      // in a forest the crowns are wide, so the trunks keep further off walls and roads
+      const clear = forest ? 4 : 1.5;
       for (let k = 0, tries = 0; k < want && tries < want * 6; tries++) {
         const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
         if (Math.abs(x) > hx - 6 || Math.abs(z) > hz - 6 || !this.inRing(g, x, z)) continue;
         if (water?.wet(x, z)) continue; // no trees standing in water
-        if (this.collision.pointBlocked(x, 0, z, 1.5)) continue;
+        if (this.collision.pointBlocked(x, 0, z, clear)) continue;
         const near = this.nearestRoad(x, z, () => true, 12);
-        if (near && near.dist < near.edge.w / 2 + 1.5) continue;
-        treeSpots.push({ x, z, s: 1 + rng() * 0.9 });
+        if (near && near.dist < near.edge.w / 2 + clear) continue;
+        treeSpots.push({ x, z, s: forest ? 1.3 + rng() * 0.9 : 1 + rng() * 0.9 });
         k++;
       }
     }

@@ -596,6 +596,7 @@ const BRANDS: Record<string, Brand> = {
   matsukiyo: { text: 'マツモトキヨシ', sub: '薬 ・ 化粧品', bg: '#ffe100', fg: '#1a1a1a', accent: '#0068b7' },
   kokumin: { text: 'コクミン', sub: 'KOKUMIN ドラッグ', bg: '#00913a', fg: '#ffffff', accent: '#ffe100' },
   daikoku: { text: 'ダイコクドラッグ', bg: '#e60012', fg: '#ffe100' },
+  createsd: { text: 'クリエイト', sub: '薬 ・ 化粧品 ・ 食品', bg: '#ffffff', fg: '#e60012', accent: '#f39800' },
   // banks and the post office
   mufg: { text: '三菱UFJ銀行', sub: 'MUFG', bg: '#f2f2f2', fg: '#3a3a3a', accent: '#e60012', mark: ['#e60012'], room: 'bank' },
   resona: { text: 'りそな銀行', bg: '#ffffff', fg: '#00a040', accent: '#f39800', mark: ['#00a040'], room: 'bank' },

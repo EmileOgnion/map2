@@ -15,7 +15,7 @@ export const STORE_KINDS: [string, string][] = [
   ['tenichi', '天下一品'], ['ippudo', '一風堂'], ['daruma', '串かつだるま'], ['donkey', 'びっくりドンキー'],
   ['starbucks', 'スターバックス'], ['doutor', 'ドトール'], ['tullys', 'タリーズ'], ['stmarc', 'サンマルクカフェ'],
   ['tamade', 'スーパー玉出'], ['seijo', '成城石井'], ['donki', 'ドン・キホーテ'], ['daiso', 'ダイソー'], ['sugi', 'スギ薬局'],
-  ['cocokara', 'ココカラファイン'], ['matsukiyo', 'マツモトキヨシ'], ['kokumin', 'コクミン'], ['daikoku', 'ダイコクドラッグ'],
+  ['cocokara', 'ココカラファイン'], ['matsukiyo', 'マツモトキヨシ'], ['kokumin', 'コクミン'], ['daikoku', 'ダイコクドラッグ'], ['createsd', 'クリエイト'],
   ['mufg', '三菱UFJ銀行'], ['resona', 'りそな銀行'], ['mizuho', 'みずほ銀行'], ['smbc', '三井住友銀行'],
   ['kansaimirai', '関西みらい銀行'], ['post', '郵便局'],
   ['yellowhat', 'イエローハット'], ['autobacs', 'オートバックス'],

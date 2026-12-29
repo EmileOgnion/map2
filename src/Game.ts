@@ -40,7 +40,7 @@ const PLANE_AT = { x: -400, z: -50, heading: 1.6 };
 // where every map starts the player and parks the helicopter (local metres: x east, z south)
 const SPAWN = { x: 0, z: 0 }; // the middle of the map (or the road nearest to it)
 const HELIPADS = [{ x: -92, z: -110 }];
-const HELI_BY_PLANE = [{ x: -411, z: -82 }]; // in PLANE_MAP it waits beside the airliner, clear of its take-off run
+const HELI_BY_PLANE = [{ x: -359, z: -38 }]; // in PLANE_MAP it waits on the H painted on the ground, beside the airliner
 
 export class Game {
   readonly renderer: THREE.EngineRenderer;
