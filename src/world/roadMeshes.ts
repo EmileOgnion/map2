@@ -17,7 +17,7 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
     const i = (front ? [p, q, r, t] : [t, r, q, p]).map((v) => b.vert(v[0], v[1], v[2], n[0], n[1], n[2], 0, 0, white));
     b.quad(i[0], i[1], i[2], i[3]);
   };
-  const WALL = 1, THICK = 0.25; // wall height above the road and its width
+  const WALL = 2 / 3, THICK = 0.25; // wall height above the road and its width
   for (const e of data.edges) {
     if (!e.deck) continue;
     const slab = e.car ? 0.9 : 0.35, half = e.w / 2, lift = 0.07 + (6 - e.k) * 0.012, p = e.pts;
@@ -75,7 +75,7 @@ function buildDeckSides(data: WorldData, index: RoadIndex, collision: CollisionW
         // both ends of the piece as well as its middle: none of it may reach across the other road
         const covered = [[u.x, u.z, y0], [(u.x + v.x) / 2, (u.z + v.z) / 2, my], [v.x, v.z, y1]].some(([x, z, y]) =>
           index.covers(x + ox * (half + THICK), z + oz * (half + THICK), y, e.id, false, -0.3, 2.5, true)); // well into it, not just alongside
-        const open = covered || my - terrainHeight(data, mx, mz) < 0.5;
+        const open = covered || my - terrainHeight(data, mx, mz) < 1;
         const top0 = y0 + (open ? 0 : WALL), top1 = y1 + (open ? 0 : WALL);
         face(point(u, y0 - slab, outer), point(v, y1 - slab, outer), point(v, top1, outer), point(u, top0, outer), [ox, 0, oz]);
         // no kerb across the mouth of a joining road
