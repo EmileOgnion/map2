@@ -29,6 +29,7 @@ import { addModels } from './world/Models';
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
 export type Aircraft = Helicopter | Airplane;
 export type GameState = 'menu' | 'playing' | 'paused';
+const CAR_HINT_SECONDS = 6;
 const camFwd = { x: 0, z: 0 };
 const tmp = { x: 0, z: 0 };
 const WEATHER_ORDER: Weather[] = ['clear', 'cloudy', 'rain', 'fog'];
@@ -498,6 +499,7 @@ export class Game {
     }
     const car = p.vehicle;
     if (car) {
+      this.carHint -= dt;
       car.throttle = input.axis('KeyS', 'KeyW');
       car.steer = input.axis('KeyD', 'KeyA');
       car.handbrake = input.isDown('Space');
@@ -589,6 +591,7 @@ export class Game {
 
   private updateHud(near: Vehicle | null, car: Vehicle | null) {
     const p = this.player;
+    this.prompt = null; // only what applies this frame is shown
     {
       if (this.heli) {
         if (this.heli.pos.y - this.city.groundHeight(this.heli.pos.x, this.heli.pos.z) < 0.6 && this.heli.airspeed < 3) this.prompt = ['E', `${this.heli.title}から降りる`];
@@ -596,6 +599,7 @@ export class Game {
       else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
       else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.driver === 'ai' ? '（強奪）' : ''}`];
       else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
+      else if (car && this.carHint > 0) this.prompt = ['E', `${car.spec.name}から降りる<br><b>R / F</b>シフトアップ / ダウン（パッド: Y / X）`];
     }
     this.hud.setPrompt(this.prompt ? this.prompt[0] : null, this.prompt ? this.prompt[1] : '');
     this.hud.update({
@@ -603,7 +607,8 @@ export class Game {
       weather: WEATHER_LABEL[this.env.weather],
       district: this.city.districtName(),
       speedKmh: car ? Math.round(Math.abs(car.speed) * 3.6) : this.heli ? Math.round(this.heli.airspeed * 3.6) : null,
-      carName: car ? `${car.spec.name}  ${car.speed < -0.5 ? 'R' : car.gear + '速'}` : this.heli ? this.heli.title + '  高度 ' + Math.round(this.heli.pos.y) + 'm' : '',
+      carName: car ? car.spec.name : this.heli ? this.heli.title + '  高度 ' + Math.round(this.heli.pos.y) + 'm' : '',
+      gear: car ? (car.speed < -0.5 ? 'R' : car.gear + '速') : '',
       fps: this.fps,
     });
     if (++this.mapTick % 2 === 0) {
@@ -660,6 +665,8 @@ export class Game {
 
   /** A car whose door is opening for the player, and the time until they are in the seat. */
   private boarding: { v: Vehicle; t: number } | null = null;
+  /** Seconds the keys for getting out and changing gear are still shown for, after getting into a car. */
+  private carHint = 0;
 
   /** Get into a car. `instant` skips the door (scripts and tests). */
   enterVehicle(v: Vehicle, instant = false) {
@@ -683,6 +690,7 @@ export class Game {
     const p = this.player;
     v.driver = 'player';
     v.gear = 1;
+    this.carHint = CAR_HINT_SECONDS;
     p.vehicle = v;
     p.vel.set(0, 0, 0);
     p.syncMesh();

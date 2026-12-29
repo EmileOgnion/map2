@@ -10,6 +10,7 @@ export interface HudState {
   district: string;
   speedKmh: number | null;
   carName: string;
+  gear: string; // the gear a car is in, or '' when there is none to show
   fps: number;
 }
 export interface Blip {
@@ -168,6 +169,7 @@ export class Hud {
   private br = el('div', 'hud-br hidden');
   private speed = el('div', 'speed');
   private carName = el('div', 'carname');
+  private gear = el('div', 'gear');
   private prompt = el('div', 'prompt hidden');
   private notes = el('div', 'notes');
   private overlay = el('div', 'overlay hidden');
@@ -186,7 +188,7 @@ export class Hud {
     this.map.width = this.map.height = 200;
     this.ctx = this.map.getContext('2d')!;
     bl.append(this.map, this.district);
-    this.br.append(this.speed, this.carName);
+    this.br.append(this.speed, this.gear, this.carName);
     this.hudRoot.append(this.fps, tr, bl, this.br, this.prompt, this.notes);
     root.append(this.hudRoot, this.bigMap, this.overlay);
     // minimap base: the aerial photo with the road network drawn over it
@@ -225,6 +227,7 @@ export class Hud {
     if (inCar) {
       if (L.speedKmh !== s.speedKmh) this.speed.innerHTML = `${s.speedKmh}<small>km/h</small>`;
       if (L.carName !== s.carName) this.carName.textContent = s.carName;
+      if (L.gear !== s.gear) this.gear.textContent = s.gear;
     }
     if (L.fps !== s.fps) this.fps.textContent = `${s.fps} FPS · ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
     this.last = { ...s };

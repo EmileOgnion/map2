@@ -31,6 +31,7 @@ export type Driver = 'none' | 'player' | 'ai';
 // the player's manual gearbox: top speed of each gear in km/h for a 144 km/h Prius; other vehicles scale with their own top speed
 const GEAR_TOPS = [15, 30, 50, 80, 120, 144];
 export const GEARS = GEAR_TOPS.length;
+const PLAYER_REVERSE_TOP = 15 / 3.6; // m/s backwards, for the player
 const PLAYER_ACCEL = 0.5; // share of the car's full acceleration that the player gets (lower = gentler)
 const push = { x: 0, z: 0 };
 const probe = { x: 0, z: 0 };
@@ -134,7 +135,10 @@ export class Vehicle {
       }
     } else if (thr < 0) {
       if (vf > 0.5) vf += 24 * dt * thr; // brakes
-      else vf += s.accel * 0.6 * thr * Math.max(0, 1 + vf / (maxSpeed * 0.3)) * dt;
+      else {
+        const cap = this.driver === 'player' ? PLAYER_REVERSE_TOP : Infinity;
+        if (vf >= -cap) vf = Math.max(-cap, vf + s.accel * 0.6 * thr * Math.max(0, 1 + vf / (maxSpeed * 0.3)) * dt);
+      }
     }
     // rolling resistance + drag
     const drag = (this.driver === 'none' ? 2.2 : 0.5) + Math.abs(vf) * 0.012 + (offroad ? 1.2 : 0);

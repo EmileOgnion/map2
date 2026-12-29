@@ -24,12 +24,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .hud-br { position: absolute; right: 26px; bottom: 24px; text-align: right; text-shadow: 0 2px 4px rgba(0, 0, 0, 0.8); }
 .speed { font-size: 52px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
 .speed small { font-size: 16px; font-weight: 600; margin-left: 4px; opacity: 0.8; }
+.gear { font-size: 44px; font-weight: 800; line-height: 1.15; color: #ffd23c; }
 .carname { font-size: 14px; opacity: 0.85; }
 .hud-br .bar { margin-left: auto; width: 160px; }
 .hud-br .bar > div { background: linear-gradient(90deg, #f5a623, #ffd76a); }
 
 
-.prompt { position: absolute; bottom: 16%; left: 50%; transform: translateX(-50%); background: var(--panel); padding: 8px 18px; border-radius: 8px; font-size: 16px; backdrop-filter: blur(4px); white-space: nowrap; }
+.prompt { position: absolute; bottom: 16%; left: 50%; transform: translateX(-50%); background: var(--panel); padding: 8px 18px; border-radius: 8px; font-size: 16px; backdrop-filter: blur(4px); white-space: nowrap; text-align: center; line-height: 1.9; }
 .prompt b { display: inline-block; background: #fff; color: #111; border-radius: 4px; padding: 0 7px; margin-right: 8px; }
 
 .notes { position: absolute; left: 22px; top: 70px; width: 320px; display: flex; flex-direction: column; gap: 6px; }
@@ -93,6 +94,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color:
 .touch-on .hud-br { right: auto; left: 50%; transform: translateX(-50%); bottom: 6px; text-align: center; }
 .touch-on .hud-br .bar { margin: 4px auto 0; }
 .touch-on .speed { font-size: 30px; }
+.touch-on .gear { font-size: 28px; }
 .touch-on .prompt { bottom: 30%; font-size: 14px; }
 .touch-on .card { padding: 18px 16px; }
 .touch-on .keys { grid-template-columns: 1fr; }
