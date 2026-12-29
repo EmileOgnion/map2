@@ -474,7 +474,8 @@ def main():
 
     def add_building(ring, tags, osm_id):
         ring = clean_ring(ring)
-        if not ring:
+        # a big wheel is mapped as a building as tall as itself: as a box it would be a tower (the game has its own)
+        if not ring or tags.get('attraction') == 'big_wheel':
             return
         a = area2(ring) / 2
         cx = sum(p[0] for p in ring) / len(ring)

@@ -140,7 +140,7 @@ function mapEditorSave(): Plugin {
             const cell = new URL(req.url ?? '', 'http://x').searchParams.get('cell') ?? '';
             if (!PLACE_ID.test(cell)) return fail(400, 'unknown map');
             const data = `./public/maps/${cell}/`;
-            const { buildings, green, water, bare, stores, nodes, edges, base, waterBase, bareBase, models } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            const { buildings, green, water, bare, stores, nodes, edges, base, waterBase, bareBase, models, landmarks } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
             const valid =
               Array.isArray(buildings) && buildings.every((b) => Number.isFinite(b[0]) && isOutline(b[1])) &&
               Array.isArray(green) && green.every(isOutline) &&
@@ -151,9 +151,11 @@ function mapEditorSave(): Plugin {
             const placed = models === undefined || (Array.isArray(models) && models.every((m) =>
               typeof m?.file === 'string' && /^[^\\/]+\.glb$/.test(m.file) && [m.x, m.z, m.rot, m.width].every(Number.isFinite) && m.width > 0));
             if (!placed) return fail(400, 'invalid model data');
+            if (landmarks !== undefined && !(Array.isArray(landmarks) && landmarks.every((l) => typeof l?.kind === 'string' && [l.x, l.z, l.dir].every(Number.isFinite))))
+              return fail(400, 'invalid landmark data');
             for (const dir of ['original', 'previous']) {
               mkdirSync(path(`./map_backups/${cell}/${dir}`), { recursive: true });
-              for (const name of ['map.json', 'stores.json', 'models.json']) {
+              for (const name of ['map.json', 'stores.json', 'models.json', 'landmarks.json']) {
                 const from = path(data + name), to = path(`./map_backups/${cell}/${dir}/${name}`);
                 if (existsSync(from) && (dir === 'previous' || !existsSync(to))) copyFileSync(from, to);
               }
@@ -179,6 +181,7 @@ function mapEditorSave(): Plugin {
             writeFileSync(path(data + 'stores.json'), JSON.stringify(stores));
             // no file for a map that never had a model
             if (models && (models.length || existsSync(path(data + 'models.json')))) writeFileSync(path(data + 'models.json'), JSON.stringify(models));
+            if (landmarks) writeFileSync(path(data + 'landmarks.json'), JSON.stringify(landmarks.map(({ kind, x, z, dir }) => ({ kind, x, z, dir }))));
             res.end('ok');
           } catch (err) {
             fail(500, String(err));

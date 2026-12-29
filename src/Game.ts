@@ -8,6 +8,8 @@ import type { WorldData } from './world/WorldData';
 import { Environment, WEATHER_LABEL, Weather } from './world/Environment';
 import { Effects } from './world/Effects';
 import { Fuji } from './world/Fuji';
+import { FerrisWheel } from './world/FerrisWheel';
+import { LANDMARKS } from './world/landmarks';
 import { Player } from './entities/Player';
 import { Vehicle, GEARS, VehicleKind, collideVehicles } from './entities/Vehicle';
 import { Helicopter } from './entities/Helicopter';
@@ -50,6 +52,7 @@ export class Game {
   private spawnPoint = { x: 0, z: 0, heading: 0 };
   readonly env: Environment;
   private fuji: Fuji;
+  private wheel: FerrisWheel | null = null;
   readonly effects: Effects;
   readonly player = new Player();
   readonly hud: Hud;
@@ -126,6 +129,14 @@ export class Game {
       const plane = new Airplane({ x: apron.x, z: apron.z, heading: PLANE_AT.heading }, this.city, this.renderer.capabilities.maxTextureSize);
       this.helis.push(plane);
       this.scene.add(plane.group);
+    }
+
+    // the big wheel, where the editor last put it
+    const wheelAt = (data.landmarks ?? LANDMARKS[CELL_ID])?.find((l) => l.kind === 'wheel');
+    if (wheelAt) {
+      const { x, z, dir } = wheelAt;
+      this.wheel = new FerrisWheel(x, z, this.city.groundHeight(x, z), dir, this.city.collision);
+      this.scene.add(this.wheel.group);
     }
 
     // one Hana Akari set on each line of the Loop Line, the second starting part-way round
@@ -427,6 +438,7 @@ export class Game {
       this.city.setNight(this.env.night);
       this.traffic.update(dt);
       this.updateTrains(dt);
+      this.wheel?.update(dt, this.env.night);
       for (const v of this.vehicles) v.update(dt, this.city, 1);
       this.peds.update(dt);
       this.rig.update(dt, this.input, this.player.pos, null, 0, this.city.collision);
@@ -461,10 +473,12 @@ export class Game {
     if (!p.vehicle && !this.heli)
       for (const h of this.helis) if (h.canBoard(p.pos)) this.nearHeli = h;
     if (input.wasPressed('KeyE') && !this.boarding) {
-      if (this.heli) this.exitHeli();
+      if (this.wheel?.riding) this.leaveWheel();
+      else if (this.heli) this.exitHeli();
       else if (p.vehicle) this.exitVehicle();
       else if (this.nearHeli) this.enterHeli(this.nearHeli);
       else if (near) this.enterVehicle(near);
+      else if (this.wheel?.canBoard(p.pos) && !p.vehicle) this.boardWheel();
     }
     if (input.wasPressed('KeyT')) this.env.time = (this.env.time + 1) % 24;
     if (input.wasPressed('KeyY')) {
@@ -515,12 +529,20 @@ export class Game {
     // --- characters
     this.updateHelis(dt);
     this.updateTrains(dt);
-    p.update(dt, input, camFwd, this.city);
+    // round it goes; a rider is carried instead of walking, and gets off after one turn (Shift hurries it)
+    const aboard = !!this.wheel?.riding;
+    if (this.wheel?.update(dt, this.env.night, input.isDown('ShiftLeft') || input.isDown('ShiftRight'))) this.leaveWheel();
+    const riding = !!this.wheel?.riding;
+    if (riding) {
+      this.wheel!.floor(p.pos);
+      p.vel.set(0, 0, 0);
+    } else if (!aboard) p.update(dt, input, camFwd, this.city);
+    p.syncMesh();
     if (this.heli) {
       p.pos.copy(this.heli.pos);
       p.heading = this.heli.heading;
     }
-    if (!p.vehicle && !this.heli) this.pushPlayerFromVehicles();
+    if (!p.vehicle && !this.heli && !riding) this.pushPlayerFromVehicles();
     this.peds.update(dt);
     if (car && Math.abs(car.speed) > 14 && car.handbrake && Math.random() < 0.5) this.effects.dust(car.pos.x, car.pos.z, car.pos.y);
 
@@ -541,8 +563,11 @@ export class Game {
     car?.animate(0);
     // an aircraft has no cabin to look out of, so it is left out of its own view
     for (const h of this.helis) h.group.visible = !(first && h === ride);
-    p.group.visible = !first && !car && !ride;
-    if (first) {
+    p.group.visible = !first && !car && !ride && !riding;
+    if (riding) {
+      // look about from inside the gondola, whichever view is chosen
+      this.rig.updateFirst(dt, input, this.wheel!.eye(this.eye), null, 0);
+    } else if (first) {
       if (car) car.eye(this.eye);
       else this.eye.copy(p.pos).y += ride ? ride.camLift + 2 : 1.62;
       this.rig.updateFirst(dt, input, this.eye, heading, speed);
@@ -567,8 +592,10 @@ export class Game {
     {
       if (this.heli) {
         if (this.heli.pos.y - this.city.groundHeight(this.heli.pos.x, this.heli.pos.z) < 0.6 && this.heli.airspeed < 3) this.prompt = ['E', `${this.heli.title}から降りる`];
-      } else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
+      } else if (this.wheel?.riding) this.prompt = ['E', '観覧車から降りる（Shift で早送り）'];
+      else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
       else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.driver === 'ai' ? '（強奪）' : ''}`];
+      else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
     }
     this.hud.setPrompt(this.prompt ? this.prompt[0] : null, this.prompt ? this.prompt[1] : '');
     this.hud.update({
@@ -588,12 +615,37 @@ export class Game {
 
   private collectBlips(out: Blip[]) {
     const p = this.player;
+    if (this.wheel) out.push({ x: this.wheel.x, z: this.wheel.z, color: '#ff7ac8', shape: 'diamond', size: 4, clampEdge: true });
     for (const v of this.vehicles) {
       if (v === p.vehicle) continue;
       if (Math.abs(v.pos.x - p.pos.x) < 160 && Math.abs(v.pos.z - p.pos.z) < 160)
         out.push({ x: v.pos.x, z: v.pos.z, color: v.driver === 'none' ? '#cfd6e0' : '#8fa0b5', shape: 'square', size: 2 });
     }
     for (const h of this.helis) if (h !== this.heli) out.push({ x: h.pos.x, z: h.pos.z, color: h.airliner ? '#ff4a3a' : '#ffffff', shape: 'diamond', size: h.airliner ? 5 : 4, clampEdge: true });
+  }
+
+  // ------------------------------------------------------------------ the big wheel
+  boardWheel() {
+    this.wheel!.board();
+    this.wheel!.floor(this.player.pos);
+    // level, looking out to the north-west
+    this.rig.yaw = this.wheel!.outlook;
+    this.rig.pitch = 0.05;
+    this.audio.door();
+    this.hud.notify('観覧車に乗りました。マウスで見回せます');
+  }
+
+  private leaveWheel() {
+    const p = this.player;
+    this.wheel!.leave(p.pos);
+    p.vel.set(0, 0, 0);
+    p.onGround = true;
+    p.syncMesh();
+    this.rig.snap(p.pos, this.rig.yaw);
+    this.rig.pitch = 0.28;
+    this.camera.near = 0.3; // as CameraRig keeps it outside
+    this.camera.updateProjectionMatrix();
+    this.audio.door();
   }
 
   // ------------------------------------------------------------------ vehicles

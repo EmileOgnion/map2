@@ -6,7 +6,7 @@ import type { Edge, WorldData } from './WorldData';
 
 const dm = (a: number[]) => Float32Array.from(a, (v) => v / 10);
 
-export function parseMap(raw: any, demBuf: ArrayBuffer): Omit<WorldData, 'stores' | 'ground' | 'far'> {
+export function parseMap(raw: any, demBuf: ArrayBuffer): Omit<WorldData, 'stores' | 'ground' | 'far' | 'landmarks'> {
   const nodes = dm(raw.nodes);
   const adj: number[][] = Array.from({ length: nodes.length / 2 }, () => []);
   const edges: Edge[] = raw.edges.map((e: any[], id: number) => {

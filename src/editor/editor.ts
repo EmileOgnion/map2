@@ -7,6 +7,7 @@
  */
 
 import { CELL_ID, CELL_NAME, cellDir, cellUrl } from '../world/cells';
+import { LANDMARKS, LANDMARK_KINDS, type Landmark } from '../world/landmarks';
 import { openJapanPicker } from '../ui/japanPicker';
 import { laneWidth } from '../world/lanes';
 import { savedMaps } from '../world/saved';
@@ -17,7 +18,7 @@ import { segmentT } from '../segment';
 // with no map at all, the game's first screen is where one is got
 savedMaps().then((maps) => maps.length || location.replace('./'));
 
-type Layer = 'building' | 'green' | 'water' | 'bare' | 'store' | 'road' | 'model';
+type Layer = 'building' | 'green' | 'water' | 'bare' | 'store' | 'road' | 'model' | 'landmark';
 type Mode = 'pan' | 'select' | 'cut' | 'erase' | 'join' | 'detach' | 'lanes' | Layer;
 interface Poly { pts: number[]; h?: number } // x,z pairs; h only on buildings
 interface Store { x: number; z: number; kind: string; name: string; face?: number }
@@ -26,7 +27,7 @@ interface Store { x: number; z: number; kind: string; name: string; face?: numbe
  * `raw` is the rest of its map.json entry, carried through unchanged.
  */
 interface Road { a: number; b: number; raw: number[]; w: number; lanes: number; car: boolean; up: number; pts: number[] }
-type Item = Poly | Store | Road | Placed;
+type Item = Poly | Store | Road | Placed | Landmark;
 /** One undoable change: the item at `index` went from `before` to `after` (null = did not exist). */
 interface Op { layer: Layer; index: number; before: Item | null; after: Item | null; also?: Op }
 
@@ -57,7 +58,7 @@ let newKind = kindSelect.value;
 $('japan').textContent = `マップ選択（今: ${CELL_NAME}）`;
 $('japan').onclick = () => openJapanPicker((p) => (location.href = cellUrl(p.id, p.name)));
 
-const items: Record<Layer, Item[]> = { building: [], green: [], water: [], bare: [], store: [], road: [], model: [] };
+const items: Record<Layer, Item[]> = { building: [], green: [], water: [], bare: [], store: [], road: [], model: [], landmark: [] };
 const show = { photo: true, roads: true, buildings: true, green: true, water: true, bare: true, stores: true };
 let half = { x: 700, z: 700 };
 const photo = new Image();
@@ -97,6 +98,12 @@ function outline(m: Placed) {
   const turn = ((m.rot ?? 0) * Math.PI) / 180, cos = Math.cos(turn), sin = Math.sin(turn);
   return [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].flatMap(([x, z]) => [m.x + x * cos + z * sin, m.z - x * sin + z * cos]);
 }
+/** The tip of the arrow out of a model's front, which is also the handle that turns it. */
+function modelHandle(m: Placed): [number, number] {
+  const p = outline(m), fx = (p[4] + p[6]) / 2, fz = (p[5] + p[7]) / 2, out = 12 / view.scale;
+  const len = Math.hypot(fx - m.x, fz - m.z) || 1;
+  return [fx + ((fx - m.x) / len) * out, fz + ((fz - m.z) / len) * out];
+}
 const mouse = { x: 0, z: 0 };
 
 const undoStack: Op[] = [];
@@ -135,9 +142,22 @@ function wound(p: number[]) {
   for (let i = p.length - 2; i >= 0; i -= 2) out.push(p[i], p[i + 1]);
   return out;
 }
-const layerShown = (l: Layer) => (l === 'model' ? true : l === 'building' ? show.buildings : l === 'green' ? show.green : l === 'water' ? show.water : l === 'bare' ? show.bare : show.stores);
+const layerShown = (l: Layer) => (l === 'model' || l === 'landmark' ? true : l === 'building' ? show.buildings : l === 'green' ? show.green : l === 'water' ? show.water : l === 'bare' ? show.bare : show.stores);
 
-/** Topmost item under the pointer: stores, then buildings, then green areas, then bare ground, then water. */
+const spanOf = (l: Landmark) => LANDMARK_KINDS[l.kind]?.span ?? 30;
+/** Where the arrow of a landmark ends, which is also the handle that turns it (never too small to take hold of). */
+function handleOf(l: Landmark): [number, number] {
+  const turn = (l.dir * Math.PI) / 180, reach = Math.max(30, 40 / view.scale);
+  return [l.x + Math.sin(turn) * reach, l.z - Math.cos(turn) * reach];
+}
+/** Whether the pointer is on the shape drawn for a landmark: the bar across it, not all the ground it sweeps. */
+function onLandmark(l: Landmark, x: number, z: number) {
+  const turn = (l.dir * Math.PI) / 180, ax = Math.cos(turn), az = Math.sin(turn), h = spanOf(l) / 2;
+  const along = Math.max(-h, Math.min(h, (x - l.x) * ax + (z - l.z) * az));
+  return Math.hypot(l.x + ax * along - x, l.z + az * along - z) < Math.max(8, 10 / view.scale);
+}
+
+/** Topmost item under the pointer: stores, then landmarks, then buildings, then green areas, then bare ground, then water. */
 function pick(x: number, z: number): { layer: Layer; index: number } | null {
   for (let i = items.model.length - 1; i >= 0; i--) if (inside(outline(items.model[i] as Placed), x, z)) return { layer: 'model', index: i };
   if (show.stores) {
@@ -147,6 +167,7 @@ function pick(x: number, z: number): { layer: Layer; index: number } | null {
       if (Math.hypot(s.x - x, s.z - z) < r) return { layer: 'store', index: i };
     }
   }
+  for (let i = items.landmark.length - 1; i >= 0; i--) if (onLandmark(items.landmark[i] as Landmark, x, z)) return { layer: 'landmark', index: i };
   for (const layer of ['building', 'green', 'bare', 'water'] as const) {
     if (!layerShown(layer)) continue;
     for (let i = items[layer].length - 1; i >= 0; i--) if (inside((items[layer][i] as Poly).pts, x, z)) return { layer, index: i };
@@ -155,7 +176,7 @@ function pick(x: number, z: number): { layer: Layer; index: number } | null {
 }
 /** Vertex of the selected polygon under the pointer (as an offset into pts), or -1. */
 function vertexAt(x: number, z: number) {
-  if (!selected || selected.layer === 'store' || selected.layer === 'model') return -1;
+  if (!selected || selected.layer === 'store' || selected.layer === 'model' || selected.layer === 'landmark') return -1;
   const p = (items[selected.layer][selected.index] as Poly).pts, r = 7 / view.scale;
   for (let i = 0; i < p.length; i += 2) if (Math.hypot(p[i] - x, p[i + 1] - z) < r) return i;
   return -1;
@@ -355,7 +376,8 @@ function redo() {
   refresh();
 }
 function removeSelected() {
-  if (selected) commit(selected.layer, selected.index, items[selected.layer][selected.index], null);
+  // a landmark stays: there is nothing to put it back with
+  if (selected && selected.layer !== 'landmark') commit(selected.layer, selected.index, items[selected.layer][selected.index], null);
 }
 function finishDraft() {
   if ((mode === 'building' || mode === 'green' || mode === 'water' || mode === 'bare') && draft.length >= 6) {
@@ -572,6 +594,13 @@ function draw() {
     ctx.lineTo(fx + ux * 12, fy + uy * 12);
     ctx.lineTo(fx + ux * 4 + uy * 6, fy + uy * 4 - ux * 6);
     ctx.stroke();
+    if (on) {
+      const [hx, hy] = toScreen(...modelHandle(m));
+      ctx.fillStyle = '#ffd23c';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#000';
     ctx.strokeText(m.file, cx + 9, cy - 6);
@@ -579,7 +608,7 @@ function draw() {
     ctx.fillText(m.file, cx + 9, cy - 6);
   });
 
-  if (selected && selected.layer !== 'model') {
+  if (selected && selected.layer !== 'model' && selected.layer !== 'landmark') {
     const it = items[selected.layer][selected.index];
     ctx.strokeStyle = '#ffd23c';
     ctx.lineWidth = 2.5;
@@ -609,7 +638,34 @@ function draw() {
     ctx.arc(x, y, 6, 0, Math.PI * 2);
     ctx.stroke();
   }
+  drawLandmarks();
   drawCentre(w / 2, h / 2);
+}
+/** Landmarks from above: a bar across its width, and an arrow the way it faces; the picked one gets a handle. */
+function drawLandmarks() {
+  items.landmark.forEach((item, i) => {
+    const l = item as Landmark, turn = (l.dir * Math.PI) / 180, fx = Math.sin(turn), fz = -Math.cos(turn), h = spanOf(l) / 2;
+    const on = selected?.layer === 'landmark' && selected.index === i;
+    ctx.strokeStyle = on ? '#ffd23c' : '#ff7ac8';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(3, 5 * view.scale);
+    trace([l.x + fz * h, l.z - fx * h, l.x - fz * h, l.z + fx * h], false);
+    ctx.stroke();
+    ctx.lineWidth = 2;
+    const tip = handleOf(l);
+    trace([l.x, l.z, tip[0], tip[1]], false);
+    ctx.stroke();
+    if (on) {
+      const [x, y] = toScreen(tip[0], tip[1]);
+      ctx.fillStyle = '#ffd23c';
+      ctx.beginPath();
+      ctx.arc(x, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      trace([tip[0] - fx * 9 + fz * 6, tip[1] - fz * 9 - fx * 6, tip[0], tip[1], tip[0] - fx * 9 - fz * 6, tip[1] - fz * 9 + fx * 6], false);
+      ctx.stroke();
+    }
+  });
 }
 
 // ------------------------------------------------------------------ panel
@@ -622,13 +678,14 @@ function refresh() {
   $<HTMLButtonElement>('shoot').disabled = !loaded;
   $<HTMLButtonElement>('undo').disabled = !undoStack.length;
   $<HTMLButtonElement>('redo').disabled = !redoStack.length;
-  $<HTMLButtonElement>('remove').disabled = !selected;
+  $<HTMLButtonElement>('remove').disabled = !selected || selected.layer === 'landmark';
   for (const b of document.querySelectorAll<HTMLButtonElement>('button[data-mode]')) b.classList.toggle('on', b.dataset.mode === mode);
   let info = 'なし';
   if (selected) {
     const it = items[selected.layer][selected.index];
     if (selected.layer === 'store') info = `店: ${kindName((it as Store).kind)}`;
     else if (selected.layer === 'model') info = `モデル: ${(it as Placed).file}`;
+    else if (selected.layer === 'landmark') info = `ランドマーク: ${LANDMARK_KINDS[(it as Landmark).kind]?.name ?? (it as Landmark).kind}`;
     else {
       const n = (it as Poly).pts.length / 2;
       info = selected.layer === 'building' ? `建物 ・ 頂点 ${n}` : `${selected.layer === 'water' ? '水面' : selected.layer === 'bare' ? '更地' : '緑地'}\n頂点 ${n}`;
@@ -645,6 +702,9 @@ function refresh() {
   // while placing, the kind list stays on what the next store will be
   kindSelect.value = store && mode === 'select' ? store.kind : newKind;
   faceSelect.value = store ? String(store.face ?? '') : newFace;
+  const landmark = selected?.layer === 'landmark' ? (items.landmark[selected.index] as Landmark) : null;
+  $('dir-row').hidden = !landmark;
+  if (landmark) dirInput.value = String(landmark.dir);
   const model = selected?.layer === 'model' ? (items.model[selected.index] as Placed) : null;
   $('model-row').hidden = !model && mode !== 'model';
   rotInput.value = String(model ? model.rot ?? 0 : newRot);
@@ -653,6 +713,16 @@ function refresh() {
   showCursor();
   draw();
 }
+const dirInput = $<HTMLInputElement>('dir');
+const bearing = (deg: number) => ((Math.round(deg) % 360) + 360) % 360;
+/** Turn the picked landmark to the typed number of degrees, as one step to undo. */
+dirInput.addEventListener('change', () => {
+  if (selected?.layer !== 'landmark') return;
+  const before = items.landmark[selected.index] as Landmark, dir = bearing(Number(dirInput.value));
+  if (dirInput.value && Number.isFinite(dir) && dir !== before.dir) commit('landmark', selected.index, before, { ...before, dir });
+  else refresh();
+});
+
 function setMode(m: Mode) {
   mode = m;
   draft = [];
@@ -664,7 +734,7 @@ function setMode(m: Mode) {
 // ------------------------------------------------------------------ pointer
 type Drag =
   | { kind: 'pan'; sx: number; sy: number }
-  | { kind: 'move' | 'vertex'; layer: Layer; index: number; before: Item; x: number; z: number; vertex: number; moved: boolean };
+  | { kind: 'move' | 'vertex' | 'turn'; layer: Layer; index: number; before: Item; x: number; z: number; vertex: number; moved: boolean };
 let drag: Drag | null = null;
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -748,6 +818,15 @@ canvas.addEventListener('pointerdown', (e) => {
     else cut(k, x, z);
     return;
   }
+  // the handle of the picked landmark or model turns it (looked for first: beside a model, a click would put one down)
+  if ((mode === 'select' || mode === 'model') && (selected?.layer === 'landmark' || selected?.layer === 'model')) {
+    const { layer, index } = selected, at = items[layer][index];
+    const [hx, hz] = layer === 'landmark' ? handleOf(at as Landmark) : modelHandle(at as Placed);
+    if (Math.hypot(hx - x, hz - z) < 10 / view.scale) {
+      drag = { kind: 'turn', layer, index, before: clone(at), x, z, vertex: -1, moved: false };
+      return;
+    }
+  }
   if (mode === 'store') {
     const kind = kindSelect.value;
     commit('store', items.store.length, null, { kind, x: round(x), z: round(z), name: '', ...(newFace ? { face: Number(newFace) } : {}) });
@@ -793,8 +872,20 @@ canvas.addEventListener('pointermove', (e) => {
     if (!drag.moved && Math.hypot(dx, dz) * view.scale < 3) return;
     drag.moved = true;
     const it = items[drag.layer][drag.index];
-    if (drag.layer === 'store' || drag.layer === 'model') {
-      const s = it as Store | Placed, b = drag.before as Store | Placed;
+    if (drag.kind === 'turn') {
+      // to the nearest 5 degrees; the number box takes anything finer
+      const snap = (rad: number) => bearing(Math.round((rad * 180) / Math.PI / 5) * 5);
+      if (drag.layer === 'landmark') {
+        const l = it as Landmark;
+        l.dir = snap(Math.atan2(mouse.x - l.x, l.z - mouse.z));
+        dirInput.value = String(l.dir);
+      } else {
+        const m = it as Placed; // a model's front looks south at 0, and turns the other way round
+        m.rot = snap(Math.atan2(mouse.x - m.x, mouse.z - m.z));
+        rotInput.value = String(m.rot);
+      }
+    } else if (drag.layer === 'store' || drag.layer === 'model' || drag.layer === 'landmark') {
+      const s = it as Store | Placed | Landmark, b = drag.before as Store | Placed | Landmark;
       s.x = round(b.x + dx);
       s.z = round(b.z + dz);
     } else {
@@ -819,7 +910,7 @@ canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 
 canvas.addEventListener('dblclick', (e) => {
-  if (mode !== 'select' || !selected || selected.layer === 'store' || selected.layer === 'model') return;
+  if (mode !== 'select' || !selected || selected.layer === 'store' || selected.layer === 'model' || selected.layer === 'landmark') return;
   const [x, z] = toWorld(e.offsetX, e.offsetY);
   const { layer, index } = selected, before = items[layer][index] as Poly, p = before.pts;
   for (let i = 0; i < p.length; i += 2) {
@@ -1144,6 +1235,7 @@ async function save() {
     stores: (items.store as Store[]).map((s) => [s.kind, s.x, s.z, s.name, ...(s.face === undefined ? [] : [s.face])]),
     nodes: ten(nodeList),
     models: items.model,
+    landmarks: items.landmark.length ? items.landmark : undefined,
     edges: roads.map((r) => [id(r.a), id(r.b), ...r.raw, ten(r.pts), r.up, ...(r.lanes ? [r.lanes] : [])]),
   });
   status('保存中…');
@@ -1184,6 +1276,8 @@ async function load() {
   items.store = stores.map((s: any[]) => ({ kind: s[0], x: s[1], z: s[2], name: s[3] ?? '', ...(s[4] === undefined ? {} : { face: s[4] }) }));
   items.model = await fetch('/' + cellDir() + 'models.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => []);
   await listModels();
+  const marks: Landmark[] = (await fetch('/' + cellDir() + 'landmarks.json', { cache: 'no-store' }).then((r) => r.json()).catch(() => null)) ?? LANDMARKS[CELL_ID] ?? [];
+  items.landmark = clone(marks);
   photo.onload = () => draw();
   photo.src = `/${cellDir()}ground.jpg`;
   fileRoads = items.road.length;
