@@ -31,6 +31,7 @@ export interface WorldData {
   nz: number;
   dem: Uint16Array; // centimetres above the lowest point
   farScale: number;
+  origin: [number, number]; // latitude and longitude of the middle of the map
   nodes: Float32Array;
   edges: Edge[];
   adj: number[][]; // edge ids touching each node

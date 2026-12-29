@@ -7,6 +7,7 @@ import { CELL_ID, CELL_NAME } from './world/cells';
 import type { WorldData } from './world/WorldData';
 import { Environment, WEATHER_LABEL, Weather } from './world/Environment';
 import { Effects } from './world/Effects';
+import { Fuji } from './world/Fuji';
 import { Player } from './entities/Player';
 import { Vehicle, GEARS, VehicleKind, collideVehicles } from './entities/Vehicle';
 import { Helicopter } from './entities/Helicopter';
@@ -20,6 +21,7 @@ import { TouchControls } from './ui/Touch';
 import { GamepadControls } from './core/Gamepad';
 import { BOUND, clamp } from './config';
 import { askNextMap } from './ui/mapEdge';
+import { savePhoto } from './ui/photo';
 import { addModels } from './world/Models';
 
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
@@ -47,6 +49,7 @@ export class Game {
   readonly city: City;
   private spawnPoint = { x: 0, z: 0, heading: 0 };
   readonly env: Environment;
+  private fuji: Fuji;
   readonly effects: Effects;
   readonly player = new Player();
   readonly hud: Hud;
@@ -92,6 +95,7 @@ export class Game {
 
     this.input = new Input(canvas);
     this.env = new Environment(this.scene);
+    this.fuji = new Fuji(this.scene, data.origin);
     this.effects = new Effects(this.scene);
     this.hud = new Hud(uiRoot, this.city);
     this.hud.backend = this.renderer.backend;
@@ -427,8 +431,25 @@ export class Game {
       this.peds.update(dt);
       this.rig.update(dt, this.input, this.player.pos, null, 0, this.city.collision);
     }
+    this.fuji.update(this.player.pos, this.camera, this.env);
     this.gfx.render(dt);
+    // straight after drawing, while the picture is still there to be read
+    if (this.state === 'playing' && !this.hud.mapOpen && this.input.wasPressed('KeyV')) this.takePhoto();
     this.input.endFrame();
+  }
+
+  private takePhoto() {
+    const [lat, lon] = this.city.data.origin, p = this.player.pos, look = this.camera.matrixWorld.elements;
+    savePhoto(this.canvas, {
+      address: CELL_NAME, // the one under the minimap: of the map, not of the spot
+      lat: lat - p.z / 110920,
+      lon: lon + p.x / (111320 * Math.cos((lat * Math.PI) / 180)),
+      // the camera looks along the negative z axis of its matrix; north is -z on the map
+      bearing: (Math.atan2(-look[8], look[10]) * 180) / Math.PI,
+      clock: this.env.clock,
+      weather: WEATHER_LABEL[this.env.weather],
+    });
+    this.hud.notify('写真を保存しました（ダウンロードフォルダ）');
   }
 
   private step(dt: number) {

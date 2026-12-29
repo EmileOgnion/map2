@@ -14,7 +14,7 @@ const STEER_MAX_FAST = 0.65; // and at speed
 const SLOW = 20, FAST = 50; // km/h: all of STEER_MAX up to SLOW, down to STEER_MAX_FAST at FAST
 
 // button numbers of the browser's "standard" layout (Xbox naming)
-const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, LT = 6, RT = 7, BACK = 8, START = 9, R3 = 11;
+const A = 0, B = 1, X = 2, Y = 3, LB = 4, RB = 5, LT = 6, RT = 7, BACK = 8, START = 9, R3 = 11, UP = 12;
 
 /** Which key each button stands in for while playing. */
 const KEYS: [number, string][] = [
@@ -26,6 +26,7 @@ const KEYS: [number, string][] = [
   [START, 'Escape'], // pause
   [BACK, 'KeyM'], // the whole map
   [R3, 'KeyC'], // first or third person
+  [UP, 'KeyV'], // save a photo (d-pad up)
 ];
 
 /**

@@ -171,6 +171,11 @@ export class Environment {
     this.fogAmt = weather === 'fog' ? 1 : weather === 'rain' ? 0.35 : 0;
   }
 
+  /** The colour of the sky low down. */
+  get horizon() {
+    return this.hor;
+  }
+
   get clock() {
     const h = Math.floor(this.time), m = Math.floor((this.time - h) * 60);
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
