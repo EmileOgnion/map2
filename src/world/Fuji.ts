@@ -11,6 +11,8 @@ const PEAK = { lat: 35.3606, lon: 138.7274 };
 const AWAY = 2200; // metres from the camera it is drawn at: inside the sky dome
 const LARGER = 2; // drawn this much larger than in life, which would be a few dozen pixels from Yokohama
 const HIDDEN = 200; // km: below the horizon from further than this
+const NEAR = 10; // km: maps closer than this are left to their own ground
+const CLOSEST = 50; // km: drawn no larger than from here, or the foot reaches round the camera and shows as lines
 const SIDES = 40;
 // the outline, from the crater down: [km from the middle, km above the sea]
 const SHAPE = [[0, 3.6], [0.35, 3.77], [0.7, 3.55], [1.12, 3.0], [2.4, 2.35], [4, 1.75], [6.5, 1.15], [10, 0.65], [15, 0.2], [21, -0.3]];
@@ -61,10 +63,11 @@ export class Fuji {
   update(at: THREE.Vector3, camera: THREE.Camera, env: Environment) {
     const east = 111.32 * Math.cos((this.origin[0] * Math.PI) / 180);
     const x = (PEAK.lon - this.origin[1]) * east - at.x / 1000, z = -(PEAK.lat - this.origin[0]) * 110.92 - at.z / 1000;
-    const km = Math.max(30, Math.hypot(x, z)), haze = clamp(MIST + env.overcast * 0.35 + env.fogAmt, 0, 1);
-    this.mesh.visible = km < HIDDEN && haze < 0.98;
+    const km = Math.hypot(x, z), haze = clamp(MIST + env.overcast * 0.35 + env.fogAmt, 0, 1);
+    const fromMap = Math.hypot(x + at.x / 1000, z + at.z / 1000); // by the middle of the map: no coming and going on the way across
+    this.mesh.visible = fromMap > NEAR && fromMap < HIDDEN && haze < 0.98;
     if (!this.mesh.visible) return;
-    const s = (AWAY / km) * LARGER, a = Math.atan2(z, x);
+    const s = (AWAY / Math.max(km, CLOSEST)) * LARGER, a = Math.atan2(z, x);
     // the earth's curve takes the foot of a far mountain below the horizon
     const sunk = ((km * km) / (2 * 6371)) * s;
     this.mesh.position.set(camera.position.x + Math.cos(a) * AWAY, camera.position.y - sunk, camera.position.z + Math.sin(a) * AWAY);
