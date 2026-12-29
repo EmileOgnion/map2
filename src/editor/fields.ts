@@ -35,6 +35,16 @@ export function initFields() {
     else refresh();
   });
 
+  // the height of the picked ferris wheel, which sets how big the game builds it
+  const wheelInput = $<HTMLInputElement>('wheel-height');
+  wheelInput.addEventListener('change', () => {
+    if (ed.selected?.layer !== 'landmark') return;
+    const before = items.landmark[ed.selected.index] as Landmark;
+    const height = Math.max(Number(wheelInput.min), Math.min(Number(wheelInput.max), round(Number(wheelInput.value))));
+    if (wheelInput.value && Number.isFinite(height) && height !== (before.height ?? 112)) commit('landmark', ed.selected.index, before, { ...before, height });
+    else refresh();
+  });
+
   /** The direction and size of the selected model, or of the next one placed. */
   const reshape = (field: 'rot' | 'width', value: number) => {
     if (ed.selected?.layer === 'model') {

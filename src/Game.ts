@@ -9,7 +9,7 @@ import { Environment, WEATHER_LABEL, Weather } from './world/Environment';
 import { Effects } from './world/Effects';
 import { Fuji } from './world/Fuji';
 import { FerrisWheel } from './world/FerrisWheel';
-import { LANDMARKS } from './world/landmarks';
+import { LANDMARKS, wheelRadius } from './world/landmarks';
 import { Player } from './entities/Player';
 import { Vehicle, GEARS, VehicleKind, collideVehicles } from './entities/Vehicle';
 import { Helicopter } from './entities/Helicopter';
@@ -135,8 +135,8 @@ export class Game {
     // the big wheel, where the editor last put it
     const wheelAt = (data.landmarks ?? LANDMARKS[CELL_ID])?.find((l) => l.kind === 'wheel');
     if (wheelAt) {
-      const { x, z, dir } = wheelAt;
-      this.wheel = new FerrisWheel(x, z, this.city.groundHeight(x, z), dir, this.city.collision);
+      const { x, z, dir, height } = wheelAt;
+      this.wheel = new FerrisWheel(x, z, this.city.groundHeight(x, z), dir, this.city.collision, wheelRadius(height));
       this.scene.add(this.wheel.group);
     }
 

@@ -21,6 +21,8 @@ interface Spec {
   paint: (p: Painter, w: number) => void;
   /** Volumes that stand proud of the wall, as [x0, x1, h0, h1, depth]; the painted frontage wraps around them. */
   boxes: (w: number) => [number, number, number, number, number][];
+  /** Set for chains that put signs on the roof of a big building. */
+  roof?: Brand;
   /** Paint once at this width and crop to each shop, instead of painting per width. */
   fixed?: number;
   /** Texture resolution, if not the default. */
@@ -508,6 +510,8 @@ interface Brand {
   font?: 'gothic' | 'mincho' | 'latin' | 'serif';
   wall?: [tile: string, joint: string, w: number, h: number, brick?: boolean];
   room?: Room;
+  roof?: boolean; // a big branch also carries a sign cube on the roof of its building
+  stack?: string[]; // the name broken into lines for the square faces of that cube
 }
 const FONTS = {
   gothic: `900 #px ${JP}`,
@@ -529,6 +533,7 @@ function branded(b: Brand): Spec {
     maxWidth: SIGN_W,
     fixed: SIGN_W,
     ppm: 96,
+    roof: b.roof ? b : undefined,
     paint: (p, w) => {
       masonry(p, 0, 0, w, GLASS, wall[0], wall[1], wall[2], wall[3], wall[4]);
       glazing(p, 0.45, w - 0.45, GLASS, [accent], w / 2, b.room === 'cafe' ? '#3d4044' : '#b9bdc2', b.room ?? 'shop');
@@ -555,7 +560,7 @@ function branded(b: Brand): Spec {
         const words = b.text.split(' ');
         words.forEach((word, i) => p.text(word, bx + 0.5, top - 0.65 + ((words.length - 1) / 2 - i) * 0.3, 0.24, b.fg, font, 0.84));
       } else {
-        const chars = [...b.text.replace('・', '')].slice(0, 7), s = Math.min(0.26, 1.08 / chars.length);
+        const chars = [...b.text.replace('・', '').replaceAll('ー', '丨')].slice(0, 8), s = Math.min(0.26, 1.08 / chars.length);
         chars.forEach((ch, i) => p.text(ch, bx + 0.5, top - 0.65 + ((chars.length - 1) / 2 - i) * s * 1.05, s, b.fg, font, 0.8));
       }
     },
@@ -596,6 +601,9 @@ const BRANDS: Record<string, Brand> = {
   matsukiyo: { text: 'マツモトキヨシ', sub: '薬 ・ 化粧品', bg: '#ffe100', fg: '#1a1a1a', accent: '#0068b7' },
   kokumin: { text: 'コクミン', sub: 'KOKUMIN ドラッグ', bg: '#00913a', fg: '#ffffff', accent: '#ffe100' },
   daikoku: { text: 'ダイコクドラッグ', bg: '#e60012', fg: '#ffe100' },
+  aeon: { text: 'イオン', sub: 'AEON', bg: '#ffffff', fg: '#a8007c', roof: true },
+  itoyokado: { text: 'イトーヨーカドー', sub: 'Ito Yokado', bg: '#ffffff', fg: '#1d3f94', accent: '#e60012', roof: true, stack: ['イトー', 'ヨーカドー'] },
+  apita: { text: 'アピタ', sub: 'APiTA', bg: '#ffffff', fg: '#00843d', accent: '#e60012', roof: true },
   createsd: { text: 'クリエイト', sub: '薬 ・ 化粧品 ・ 食品', bg: '#ffffff', fg: '#e60012', accent: '#f39800' },
   // banks and the post office
   mufg: { text: '三菱UFJ銀行', sub: 'MUFG', bg: '#f2f2f2', fg: '#3a3a3a', accent: '#e60012', mark: ['#e60012'], room: 'bank' },
@@ -643,6 +651,88 @@ interface Site {
   tall: boolean; // the building rises above the frontage, so a projecting sign fits
 }
 
+// ------------------------------------------------------------------ sign cubes on the roofs of big stores
+const ROOF_MIN_AREA = 2000; // m²: smaller branches keep to their shopfront
+
+function footprint(p: Float32Array, x: number, z: number) {
+  let area = 0, inside = false, dist = Infinity;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const ax = p[j], az = p[j + 1], bx = p[i], bz = p[i + 1];
+    area += ax * bz - bx * az;
+    if (bz > z !== az > z && x < ((ax - bx) * (z - bz)) / (az - bz) + bx) inside = !inside;
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2 || 1)));
+    dist = Math.min(dist, Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t));
+  }
+  return { area: Math.abs(area) / 2, inside, dist };
+}
+
+/** The building the shop is mapped in (or else right next to), if it is big enough to carry a sign. */
+function bigBuilding(data: WorldData, x: number, z: number) {
+  let best: WorldData['buildings'][number] | null = null, bestArea = 0, within = false;
+  for (const bd of data.buildings) {
+    const f = footprint(bd.pts, x, z);
+    if (f.inside) {
+      if (!within) (best = null), (bestArea = 0), (within = true);
+    } else if (within || f.dist > 30) continue;
+    if (f.area > bestArea) (best = bd), (bestArea = f.area);
+  }
+  return bestArea >= ROOF_MIN_AREA ? best : null;
+}
+
+function roofTexture(b: Brand) {
+  const c = document.createElement('canvas');
+  c.width = c.height = THREE.LOW_MEM_DEVICE ? 256 : 768;
+  const g = c.getContext('2d')!, w = c.width;
+  g.fillStyle = b.bg;
+  g.fillRect(0, 0, w, w);
+  g.fillStyle = b.accent ?? b.fg;
+  g.fillRect(0, w * 0.86, w, w * 0.14);
+  g.fillStyle = b.fg;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  const lines = b.stack ?? (b.sub ? [b.text, b.sub] : [b.text]);
+  const size = w * (lines.length > 1 ? 0.27 : 0.32);
+  g.font = FONTS[b.font ?? 'gothic'].replace('#', String(Math.round(size)));
+  lines.forEach((line, i) => g.fillText(line, w / 2, w * 0.43 + (i - (lines.length - 1) / 2) * size * 1.2, w * 0.9));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
+  return t;
+}
+
+/**
+ * Where the cube stands: square to the front wall (the one towards `face`, else the longest), as near its middle as
+ * a spot can be found that lies wholly on this roof and is not inside a taller building. A crowded roof gets a smaller cube.
+ */
+function cubeSpot(data: WorldData, city: City, bd: WorldData['buildings'][number], top: number, face?: number) {
+  const p = bd.pts, walls: { x: number; z: number; nx: number; nz: number; len: number }[] = [];
+  for (let i = 0; i < p.length; i += 2) {
+    const j = (i + 2) % p.length, ex = p[j] - p[i], ez = p[j + 1] - p[i + 1], len = Math.hypot(ex, ez);
+    if (len >= 0.05) walls.push({ x: p[i] + ex / 2, z: p[i + 1] + ez / 2, nx: ez / len, nz: -ex / len, len }); // outward for CCW
+  }
+  walls.sort((a, b) => b.len - a.len);
+  const fx = face === undefined ? 0 : Math.sin((face * Math.PI) / 180), fz = face === undefined ? 0 : -Math.cos((face * Math.PI) / 180);
+  const front = (face !== undefined && walls.find((w) => w.nx * fx + w.nz * fz >= 0.7)) || walls[0];
+  const taller = data.buildings.filter((o) => o !== bd && (city.roofs.get(o) ?? -Infinity) > top + 1);
+  const free = (x: number, z: number) => footprint(p, x, z).inside && !taller.some((o) => footprint(o.pts, x, z).inside);
+  const ux = -front.nz, uz = front.nx;
+  const full = Math.max(8, Math.min(16, Math.sqrt(footprint(p, 0, 0).area) * 0.18));
+  for (const size of [full, full * 0.75, 6]) {
+    const h = size / 2;
+    let best: { x: number; z: number } | null = null, score = Infinity;
+    for (let deep = h + 1; deep <= h + 31; deep += 3)
+      for (let along = -48; along <= 48; along += 4) {
+        const x = front.x - front.nx * deep + ux * along, z = front.z - front.nz * deep + uz * along;
+        const cost = deep + Math.abs(along) * 0.5;
+        if (cost >= score) continue;
+        if ([[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([a, b]) => free(x + (ux * a + front.nx * b) * h, z + (uz * a + front.nz * b) * h)))
+          (best = { x, z }), (score = cost);
+      }
+    if (best) return { ...best, size, angle: Math.atan2(front.nx, front.nz) };
+  }
+  return { x: front.x - front.nx * 4, z: front.z - front.nz * 4, size: 6, angle: Math.atan2(front.nx, front.nz) };
+}
+
 export class Stores {
   readonly group = new THREE.Group();
   /** Where each shop ended up, for the minimap and for tests. */
@@ -650,14 +740,19 @@ export class Stores {
   private mats: THREE.MeshStandardMaterial[] = [];
 
   constructor(data: WorldData, city: City) {
-    const used = new Set<string>();
+    const used = new Set<string>(), roofed = new Set<string>();
     const batches = new Map<string, { kind: StoreKind; width: number; mesh: Mesher }>();
     // shops with a chosen direction take their walls first
     for (const s of [...data.stores].sort((a, b) => Number(a.face === undefined) - Number(b.face === undefined))) {
       const spec = SPECS[s.kind];
       if (!spec) continue; // a chain baked into the data that this build cannot draw
       const site = this.fit(data, city, s.x, s.z, spec, used, s.face);
-      if (!site) continue;
+      const onRoof = spec.roof !== undefined && this.roofSigns(data, city, spec.roof, s, roofed);
+      if (!site) {
+        // deep inside a mall there is no street wall for a shopfront; the roof signs still put it on the minimap
+        if (onRoof) this.placed.push({ kind: s.kind, x: s.x, z: s.z, nx: 0, nz: 1, name: s.name });
+        continue;
+      }
       // one painting per chain where it can be cropped, otherwise one per chain and width
       const width = spec.fixed ?? site.width, key = s.kind + (spec.fixed ? '' : site.width);
       let b = batches.get(key);
@@ -691,6 +786,42 @@ export class Stores {
       mesh.castShadow = mesh.receiveShadow = true;
       this.group.add(mesh);
     }
+  }
+
+  /** A cube on legs on the roof, the name on all four sides. Once per building and chain. */
+  private roofSigns(data: WorldData, city: City, brand: Brand, s: WorldData['stores'][number], done: Set<string>): boolean {
+    const bd = bigBuilding(data, s.x, s.z), top = bd ? city.roofs.get(bd) : undefined;
+    if (!bd || top === undefined) return false;
+    const key = s.kind + data.buildings.indexOf(bd);
+    if (done.has(key)) return false;
+    done.add(key);
+    const map = roofTexture(brand);
+    const face = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.12, roughness: 0.5 });
+    this.mats.push(face);
+    const steel = new THREE.MeshStandardMaterial({ color: 0x6d7175, roughness: 0.7, metalness: 0.4 });
+    const spot = cubeSpot(data, city, bd, top, s.face), size = spot.size, h = size / 2, legs = 2;
+    const sign = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.BoxGeometry(size - 0.1, size, size - 0.1), steel);
+    core.position.set(0, legs + h, 0);
+    sign.add(core);
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(size, size), face);
+      side.position.set(Math.sin(a) * h, legs + h, Math.cos(a) * h);
+      side.rotation.y = a;
+      sign.add(side);
+    }
+    for (const x of [-h * 0.7, h * 0.7])
+      for (const z of [-h * 0.7, h * 0.7]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, legs, 0.35), steel);
+        post.position.set(x, legs / 2, z);
+        sign.add(post);
+      }
+    sign.traverse((o) => (o.castShadow = true));
+    sign.position.set(spot.x, top, spot.z);
+    sign.rotation.y = spot.angle;
+    this.group.add(sign);
+    return true;
   }
 
   /** Interiors are lit all day; the signs take over after dark. */

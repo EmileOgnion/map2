@@ -37,7 +37,10 @@ export function refresh() {
   $<HTMLSelectElement>('face').value = store ? String(store.face ?? '') : ed.newFace;
   const landmark = picked<Landmark>('landmark');
   $('dir-row').hidden = !landmark;
-  if (landmark) input('dir').value = String(landmark.dir);
+  if (landmark) {
+    input('dir').value = String(landmark.dir);
+    input('wheel-height').value = String(landmark.height ?? 112); // unknown: drawn as big as Minato Mirai's
+  }
   const model = picked<Placed>('model');
   $('model-row').hidden = !model && mode !== 'model';
   input('rot').value = String(model ? model.rot ?? 0 : ed.newRot);

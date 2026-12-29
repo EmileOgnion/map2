@@ -155,6 +155,7 @@ def fetch_osm():
 (
   way["highway"]({S},{W},{N},{E});
   way["building"]({S},{W},{N},{E});
+  nwr["attraction"="big_wheel"]({S},{W},{N},{E});
   relation["building"]["type"="multipolygon"]({S},{W},{N},{E});
   way["leisure"~"^(park|garden|pitch|playground)$"]({S},{W},{N},{E});
   way["landuse"~"^(grass|forest|cemetery|religious|recreation_ground)$"]({S},{W},{N},{E});
@@ -451,6 +452,51 @@ def clip(pts):
     return [p for p in parts if sum(math.dist(a[1], b[1]) for a, b in zip(p, p[1:])) >= 1]
 
 
+def find_wheel(ways, nodes, elements):
+    """The largest ferris wheel as [x, z, dir, height or None] for landmarks.json, or None.
+
+    The wheel stands in the plane of the long side of its outline, so a rider faces across it; of the two ways across,
+    the western one is taken. A wheel mapped as a point gets 270 and can be turned in the editor.
+    """
+    best, size = None, -1.0
+    for e in elements:
+        if e.get('tags', {}).get('attraction') != 'big_wheel':
+            continue
+        if e['type'] == 'node':
+            pts = [nodes[e['id']]]
+        elif e['type'] == 'way':
+            pts = [nodes[n] for n in e['nodes'] if n in nodes]
+            if len(pts) > 2 and pts[0] == pts[-1]:
+                pts = pts[:-1]
+        else:
+            continue
+        if not pts:
+            continue
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        z0, z1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        x, z = (x0 + x1) / 2, (z0 + z1) / 2
+        if not inside((x, z)) or math.hypot(x1 - x0, z1 - z0) <= size:
+            continue
+        size = math.hypot(x1 - x0, z1 - z0)
+        dir = 270
+        if len(pts) > 1:
+            # the principal axis of the outline, sampled along its edges so that crowded corners do not pull it
+            walk = [(a[0] + (b[0] - a[0]) * k / 16, a[1] + (b[1] - a[1]) * k / 16) for a, b in zip(pts, pts[1:] + pts[:1]) for k in range(16)]
+            mx, mz = sum(p[0] for p in walk) / len(walk), sum(p[1] for p in walk) / len(walk)
+            xx = sum((p[0] - mx) ** 2 for p in walk)
+            zz = sum((p[1] - mz) ** 2 for p in walk)
+            xz = sum((p[0] - mx) * (p[1] - mz) for p in walk)
+            a = math.atan2(2 * xz, xx - zz) / 2  # from east towards south
+            dir = round(math.degrees(a)) % 180  # facing across the axis, clockwise from north
+            dir += 180 if dir < 135 else 0
+        try:
+            height = float(str(e['tags'].get('height', '')).replace('m', '').strip())
+        except ValueError:
+            height = None
+        best = [round(x, 1), round(z, 1), dir % 360, height]
+    return best
+
+
 def main():
     log('1/4 道路と建物を取得中（OpenStreetMap）')
     osm = fetch_osm()
@@ -622,6 +668,13 @@ def main():
         open(os.path.join(OUT, 'stores.json'), 'w').write('[]')
     with open(os.path.join(OUT, 'map.json'), 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+    wheel = find_wheel(ways, nodes, osm['elements'])
+    marks = os.path.join(OUT, 'landmarks.json')
+    # not over one placed in the editor, nor on Minato Mirai, whose wheel the game places itself (src/world/landmarks.ts)
+    if wheel and not os.path.exists(marks) and os.path.basename(OUT) != 'p3546287_13964143':
+        with open(marks, 'w', encoding='utf-8') as f:
+            json.dump([{'kind': 'wheel', 'x': wheel[0], 'z': wheel[1], 'dir': wheel[2], **({'height': wheel[3]} if wheel[3] else {})}], f)
+        log(f'観覧車を見つけました（x {wheel[0]}, z {wheel[1]}, 向き {wheel[2]}, 高さ {wheel[3] or "不明"}）')
     print(f'extent {2 * HX:.0f} x {2 * HZ:.0f} m, dem {nx}x{nz}, height range {grid.min():.1f}..{grid.max():.1f} m')
     print(f'nodes {len(node_list)}, edges {len(edges)} (ai {sum(e["ai"] for e in edges)}, car {sum(e["car"] for e in edges)}), '
           f'buildings {len(kept)} (dropped {len(dropped)}), green {len(green)}, water {len(water)}, piers {len(bare)}, rails {len(rails)}, trees {len(trees)}')

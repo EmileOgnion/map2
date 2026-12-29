@@ -98,6 +98,8 @@ export class City {
   railway!: Railway;
   /** Buildings lifted off the ground to let the railway through. */
   readonly raised = new Set<WorldData['buildings'][number]>();
+  /** Height of each building's flat roof. */
+  readonly roofs = new Map<WorldData['buildings'][number], number>();
   private lampGlow!: THREE.MeshBasicMaterial;
   private lampBulb!: THREE.MeshStandardMaterial;
   private glows!: THREE.InstancedMesh;
@@ -352,6 +354,7 @@ export class City {
       const tints = TINT[style];
       extrude(p, lift ?? base, top, style, tints[Math.floor(rng() * tints.length)]);
       this.collision.addPoly(p, top, lift ?? -Infinity);
+      this.roofs.set(bd, top);
       if (lift !== null) {
         this.raised.add(bd);
         openUnder(p, lift);

@@ -3,7 +3,7 @@
  * hits, what the panel calls it, whether it can be deleted and turned. A new kind gets an entry here, its drawing in
  * draw.ts, and its place in load and save (file.ts).
  */
-import { LANDMARK_KINDS, type Landmark } from '../world/landmarks';
+import { LANDMARK_KINDS, wheelRadius, type Landmark } from '../world/landmarks';
 import type { Placed } from '../world/Models';
 import { segmentT } from '../segment';
 import { $, ed, items, show, shapes, view, bearing, type Item, type Layer, type Picked, type Poly, type Store } from './state';
@@ -16,6 +16,7 @@ export const STORE_KINDS: [string, string][] = [
   ['starbucks', 'スターバックス'], ['doutor', 'ドトール'], ['tullys', 'タリーズ'], ['stmarc', 'サンマルクカフェ'],
   ['tamade', 'スーパー玉出'], ['seijo', '成城石井'], ['donki', 'ドン・キホーテ'], ['daiso', 'ダイソー'], ['sugi', 'スギ薬局'],
   ['cocokara', 'ココカラファイン'], ['matsukiyo', 'マツモトキヨシ'], ['kokumin', 'コクミン'], ['daikoku', 'ダイコクドラッグ'], ['createsd', 'クリエイト'],
+  ['aeon', 'イオン'], ['itoyokado', 'イトーヨーカドー'], ['apita', 'アピタ'],
   ['mufg', '三菱UFJ銀行'], ['resona', 'りそな銀行'], ['mizuho', 'みずほ銀行'], ['smbc', '三井住友銀行'],
   ['kansaimirai', '関西みらい銀行'], ['post', '郵便局'],
   ['yellowhat', 'イエローハット'], ['autobacs', 'オートバックス'],
@@ -42,7 +43,7 @@ export function modelHandle(m: Placed): [number, number] {
   const len = Math.hypot(fx - m.x, fz - m.z) || 1;
   return [fx + ((fx - m.x) / len) * out, fz + ((fz - m.z) / len) * out];
 }
-export const spanOf = (l: Landmark) => LANDMARK_KINDS[l.kind]?.span ?? 30;
+export const spanOf = (l: Landmark) => (l.kind === 'wheel' ? wheelRadius(l.height) * 2 : (LANDMARK_KINDS[l.kind]?.span ?? 30));
 /** Where the arrow of a landmark ends, which is also the handle that turns it (never too small to take hold of). */
 export function handleOf(l: Landmark): [number, number] {
   const turn = (l.dir * Math.PI) / 180, reach = Math.max(30, 40 / view.scale);

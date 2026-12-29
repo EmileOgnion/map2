@@ -5,11 +5,7 @@
 import * as THREE from '../engine';
 import type { CollisionWorld } from './Collision';
 
-const RADIUS = 48;
 const HANG = 3; // the floor of a gondola below the point it hangs from
-const HUB = RADIUS + HANG + 0.6; // high enough for the lowest gondola to clear the platform
-const GONDOLAS = 30;
-const TURN = 150; // seconds for one revolution
 const HURRY = 4; // and this much faster while the rider asks for it
 const EYE = 1.5; // of someone standing in a gondola, above its floor
 const BOTTOM = -Math.PI / 2;
@@ -50,9 +46,17 @@ export class FerrisWheel {
   private seat = -1;
   private turned = 0;
   private facing: number; // the turn about the vertical
+  private hub: number; // height of the axle
+  private count: number; // gondolas
+  private period: number; // seconds for one revolution
 
   /** `dir`: see WheelPlace. */
-  constructor(readonly x: number, readonly z: number, readonly y: number, dir: number, collision: CollisionWorld) {
+  constructor(readonly x: number, readonly z: number, readonly y: number, dir: number, collision: CollisionWorld, readonly radius = 48) {
+    // a smaller wheel has fewer gondolas of the same size, and goes round sooner
+    const HUB = (this.hub = radius + HANG + 0.6); // high enough for the lowest gondola to clear the platform
+    const GONDOLAS = (this.count = Math.max(10, Math.round((30 * radius) / 48)));
+    const RADIUS = radius, size = radius / 48;
+    this.period = Math.max(60, 150 * size);
     this.facing = (-dir * Math.PI) / 180;
     this.group.position.set(x, y, z);
     this.group.rotation.y = this.facing;
@@ -95,7 +99,7 @@ export class FerrisWheel {
     // the legs and the platform under the lowest gondola
     const legs: THREE.BufferGeometry[] = [bar([0, HUB, -5], [0, HUB, 5], 1.2)];
     for (const side of [-1, 1])
-      for (const foot of [-20, 20]) {
+      for (const foot of [-1, 1].map((i) => i * Math.max(7, 20 * size))) {
         legs.push(bar([foot, 0, side * 7], [0, HUB, side * 4], 1.4));
         const fx = foot, fz = side * 7;
         collision.addPoly([[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([i, j]) => this.turn(fx + i, fz + j)), y + 3);
@@ -144,7 +148,7 @@ export class FerrisWheel {
 
   /** Get into whichever gondola is nearest the bottom; the wheel is moved the little way that puts it right there. */
   board() {
-    const step = (Math.PI * 2) / GONDOLAS;
+    const GONDOLAS = this.count, step = (Math.PI * 2) / GONDOLAS;
     const k = Math.round((BOTTOM - this.angle) / step);
     this.angle = BOTTOM - k * step;
     this.seat = ((k % GONDOLAS) + GONDOLAS) % GONDOLAS;
@@ -175,14 +179,14 @@ export class FerrisWheel {
   private place() {
     this.rotor.rotation.z = this.angle;
     this.gondolas.forEach((g, k) => {
-      const a = this.angle + (k / GONDOLAS) * Math.PI * 2;
-      g.position.set(Math.cos(a) * RADIUS, HUB + Math.sin(a) * RADIUS - HANG, OUT);
+      const a = this.angle + (k / this.count) * Math.PI * 2;
+      g.position.set(Math.cos(a) * this.radius, this.hub + Math.sin(a) * this.radius - HANG, OUT);
     });
   }
 
   /** Returns true when the rider has been all the way round and is back at the bottom. */
   update(dt: number, night: number, hurry = false) {
-    const turn = ((Math.PI * 2) / TURN) * dt * (hurry && this.riding ? HURRY : 1);
+    const turn = ((Math.PI * 2) / this.period) * dt * (hurry && this.riding ? HURRY : 1);
     this.angle = (this.angle + turn) % (Math.PI * 2);
     this.time += dt;
     this.place();

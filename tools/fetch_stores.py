@@ -48,6 +48,9 @@ BRANDS = {
     # car goods
     'イエローハット': 'yellowhat', 'yellowhat': 'yellowhat', 'オートバックス': 'autobacs', 'autobacs': 'autobacs',
 }
+# general stores, matched only on the shop itself: 'イオン' alone would also catch its banks and pet shops, and ライオン
+BIG_SHOPS = {'supermarket', 'department_store', 'mall'}
+BIG = {'イオン': 'aeon', 'aeon': 'aeon', 'イトーヨーカドー': 'itoyokado', 'itoyokado': 'itoyokado', 'アピタ': 'apita', 'apita': 'apita'}
 # things that carry a brand name without being a shopfront
 NOT_A_SHOP = {'atm', 'parking', 'parking_space', 'parking_entrance', 'bicycle_rental', 'bicycle_parking', 'vending_machine'}
 QUERY = (f'[out:json][timeout:90];(nwr["shop"]({S},{W},{N},{E});'
@@ -80,6 +83,10 @@ def kind_of(tags):
     if tags.get('amenity') == 'post_office':
         label = label or '郵便局'
     key = re.sub(r'[\s　・\-‐]', '', label).lower()
+    if tags.get('shop') in BIG_SHOPS:
+        for start, kind in BIG.items():
+            if key.startswith(start):
+                return kind
     hits = [b for b in BRANDS if b in key]
     return BRANDS[max(hits, key=len)] if hits else None
 
