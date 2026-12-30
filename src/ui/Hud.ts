@@ -52,7 +52,7 @@ const el = (tag: string, cls = '', html = '') => {
 export function showTitle(root: HTMLElement, onStart: () => void) {
   const card = el('div', 'card', '<h1 class="title">VELA BAY</h1><div class="subtitle">OSAKA ・ 通天閣 / 天王寺</div>');
   const button = el('button', 'btn', 'START') as HTMLButtonElement;
-  button.onclick = onStart;
+  button.addEventListener('click', onStart, { once: true });
   card.append(button);
   root.innerHTML = '';
   root.append(card);

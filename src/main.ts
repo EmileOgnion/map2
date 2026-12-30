@@ -57,7 +57,12 @@ else
     if (!maps.some((m) => m.id === CELL_ID)) return location.replace(cellUrl(maps[0].id, maps[0].name));
     showTitle(ui, () => {
       // full screen has to be asked for while the click still counts; loading takes longer than that
-      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+      try {
+        const entered = document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+        entered?.catch?.(() => {});
+      } catch {
+        // fullscreen is optional; a browser refusal must not prevent the game from loading
+      }
       load();
     });
   });
