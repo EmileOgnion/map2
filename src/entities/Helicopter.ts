@@ -26,15 +26,16 @@ export class Helicopter {
   private pitch = 0;
   private roll = 0;
   readonly radius = 2.1;
-  readonly title = 'UH-60J';
-  readonly help = '🚁 <b>Space</b> 上昇 / <b>Shift</b> 下降 / <b>W A S D</b> 飛行。着陸して <b>E</b> で降りる。';
+  title = 'UH-60J';
+  help = '🚁 <b>Space</b> 上昇 / <b>Shift</b> 下降 / <b>W A S D</b> 飛行。着陸して <b>E</b> で降りる。';
   readonly airliner = false;
   readonly camDist = 0;
   readonly camLift = 0;
   readonly exitSide = 2.4;
   readonly exitFwd = 0;
 
-  constructor(readonly home: { x: number; z: number; heading: number }, private city: City) {
+  constructor(readonly home: { x: number; z: number; heading: number }, private city: City, readonly attack = false) {
+    if (attack) { this.title = '攻撃ヘリ'; this.help = '乗れない攻撃用ヘリ。空から機関銃で攻撃します。'; }
     bodyGeo ??= mergeBoxes(uh60jBody());
     rotorGeo ??= mergeBoxes(uh60jRotor());
     tailGeo ??= mergeBoxes(uh60jTailRotor());
@@ -62,7 +63,7 @@ export class Helicopter {
   }
 
   canBoard(p: THREE.Vector3) {
-    return this.pos.distanceToSquared(p) < 22;
+    return !this.attack && this.pos.distanceToSquared(p) < 22;
   }
   get airspeed() {
     return Math.hypot(this.vel.x, this.vel.z);
@@ -77,7 +78,7 @@ export class Helicopter {
 
   update(dt: number, input: Input | null, city: City) {
     this.impact = 0;
-    const flying = this.piloted && input;
+    const flying = this.attack || (this.piloted && input);
     this.spin = damp(this.spin, flying ? 1 : 0, flying ? 1.1 : 0.5, dt);
     const lift = flying && this.spin > 0.8;
     const onGround = this.altitude(city) < 0.05;
@@ -89,7 +90,7 @@ export class Helicopter {
     }
 
     let turn = 0, fwd = 0;
-    if (lift) {
+    if (lift && input) {
       turn = input!.axis('KeyD', 'KeyA');
       fwd = input!.axis('KeyS', 'KeyW');
       const climb = (input!.isDown('Space') ? 1 : 0) - (input!.isDown('ShiftLeft') || input!.isDown('ShiftRight') ? 1 : 0);
@@ -100,6 +101,8 @@ export class Helicopter {
       this.vel.x += (tx - this.vel.x) * k;
       this.vel.z += (tz - this.vel.z) * k;
       this.vel.y = damp(this.vel.y, climb > 0 ? 11 : climb * 8, 3, dt); // descents are gentle enough to land without damage
+    } else if (this.attack) {
+      this.vel.y = damp(this.vel.y, 0, 3, dt);
     } else {
       this.vel.y -= 13 * dt; // no lift: it drops
       const k = Math.exp(-0.4 * dt);

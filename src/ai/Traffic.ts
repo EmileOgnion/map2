@@ -167,11 +167,11 @@ export class Traffic {
   }
 
   // ------------------------------------------------------------------ update
-  spawnPolice() {
+  spawnPolice(kind: VehicleKind = 'police') {
     const r = this.newRoute();
     const s = this.pickSpawn(80, 180, r);
     if (!s) return false;
-    const v = this.game.addVehicle('police', s.x, s.z, s.heading, 0xf2f2f2);
+    const v = this.game.addVehicle(kind, s.x, s.z, s.heading, kind === 'mcv' ? 0x4c5439 : 0xf2f2f2);
     v.place(s.x, s.z, s.heading);
     v.settle(this.game.city, deckAt(r.edge, s.x, s.z));
     v.ai = r;

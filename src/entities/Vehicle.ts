@@ -1,10 +1,13 @@
 import * as THREE from '../engine';
 import { City } from '../world/City';
 import { BOUND, clamp, damp, angleDiff } from '../config';
+import { mergeBoxes, vertexColorMaterial } from '../core/geo';
+import { buildLivery } from './Livery';
+import { mcvHullParts, mcvTurretParts, mcvLivery, MCV_TURRET_AT } from './Mcv';
 import { carAssets, rigMesh, CarAssets, DoorRole } from './car/CarKit';
-import { carDef } from './car/models';
+import { carDef, type CarKind } from './car/models';
 
-export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'police' | 'ambulance' | 'firetruck' | 'bus';
+export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'police' | 'ambulance' | 'firetruck' | 'mcv' | 'bus';
 export interface VehicleSpec {
   name: string;
   wheel: number; // tyre diameter
@@ -21,6 +24,7 @@ export const SPECS: Record<VehicleKind, VehicleSpec> = {
   alphard: { name: 'アルファード', wheel: 0.74, len: 5.0, wid: 1.9, maxSpeed: 34, accel: 8.2, grip: 6.6, colors: [0xf6f5f0, 0xf6f5f0, 0x17181b, 0xc4c8cc, 0x3b3f46] },
   taxi: { name: 'プリウス タクシー', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 38, accel: 10, grip: 7.4, colors: [0xf7c21a] },
   police: { name: 'パトカー', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 46, accel: 13, grip: 8, colors: [0xf2f2f2] },
+  mcv: { name: '16式機動戦闘車', wheel: 1.24, len: 8, wid: 2.7, maxSpeed: 29, accel: 7.5, grip: 6.4, colors: [0x4c5439] },
   ambulance: { name: '救急車', wheel: 0.78, len: 5.6, wid: 1.95, maxSpeed: 38, accel: 9, grip: 6.8, colors: [0xf4f4f1] },
   firetruck: { name: '消防車', wheel: 1.02, len: 7.6, wid: 2.35, maxSpeed: 31, accel: 6.2, grip: 6, colors: [0xd3191c] },
   bus: { name: 'バス', wheel: 0.96, len: 8.4, wid: 2.34, maxSpeed: 27, accel: 5.2, grip: 6, colors: [0xf1ead6] },
@@ -59,14 +63,28 @@ export class Vehicle {
   pitch = 0;
   readonly radius: number;
   /** Skinned road cars: bones, how far each door is open (0..1) and where it is heading. */
-  private car: { assets: CarAssets; bones: THREE.Bone[]; open: Float32Array; want: Float32Array; closeT: number; spin: number; steer: number; crewed: boolean };
+  private car: { assets: CarAssets; bones: THREE.Bone[]; open: Float32Array; want: Float32Array; closeT: number; spin: number; steer: number; crewed: boolean } | null;
+  turret: THREE.Mesh | null = null;
+  gunT = 0;
 
   constructor(readonly kind: VehicleKind, color?: number) {
     this.spec = SPECS[kind];
     const c = color ?? this.spec.colors[Math.floor(Math.random() * this.spec.colors.length)];
-    const assets = carAssets(carDef(kind), kind, c), { mesh, bones } = rigMesh(assets), n = assets.rig.doors.length;
-    this.mesh = mesh;
-    this.car = { assets, bones, open: new Float32Array(n), want: new Float32Array(n), closeT: 0, spin: 0, steer: 0, crewed: true };
+    if (kind === 'mcv') {
+      const hull = mergeBoxes(mcvHullParts(this.spec.wid, this.spec.len, this.spec.wheel));
+      this.mesh = new THREE.Mesh(hull, vertexColorMaterial);
+      this.mesh.castShadow = true;
+      this.mesh.add(buildLivery(mcvLivery(this.spec.wid, this.spec.len)).clone());
+      this.turret = new THREE.Mesh(mergeBoxes(mcvTurretParts()), vertexColorMaterial);
+      this.turret.castShadow = true;
+      this.turret.position.set(...MCV_TURRET_AT);
+      this.mesh.add(this.turret);
+      this.car = null;
+    } else {
+      const assets = carAssets(carDef(kind as CarKind), kind as CarKind, c), { mesh, bones } = rigMesh(assets), n = assets.rig.doors.length;
+      this.mesh = mesh;
+      this.car = { assets, bones, open: new Float32Array(n), want: new Float32Array(n), closeT: 0, spin: 0, steer: 0, crewed: true };
+    }
     this.mesh.rotation.order = 'YXZ';
     this.radius = this.spec.wid * 0.5 + 0.12;
     this.animate(0);
@@ -207,6 +225,7 @@ export class Vehicle {
   /** Side (+1 left, -1 right) and distance along the car at which the driver gets in and out. */
   /** Where the driver's eyes are. */
   eye(out: THREE.Vector3) {
+    if (!this.car) return;
     const [x, y, seatZ] = this.car.assets.rig.seat, // cars: leaning a little towards the windscreen; the bus sits back, or its wheel would be under the chin
       z = seatZ + (this.kind === 'bus' ? -0.1 : 0.22),
       s = Math.sin(this.heading), c = Math.cos(this.heading);

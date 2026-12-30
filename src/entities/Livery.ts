@@ -37,6 +37,23 @@ export function text(str: string, color: string, opts: { spread?: boolean; latin
   };
 }
 
+/** Five-petal cherry blossom, the JGSDF mark painted beside the registration number. */
+export function sakura(color: string): Draw {
+  return (ctx, w, h) => {
+    const r = Math.min(w, h) / 2;
+    ctx.fillStyle = color;
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath();
+      ctx.arc(w / 2 + Math.cos(a) * r * .5, h / 2 + Math.sin(a) * r * .5, r * .36, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, r * .3, 0, Math.PI * 2);
+    ctx.fill();
+  };
+}
+
 /** Letters set along a shallow arch, like the body lettering of a pumper. */
 export function arcText(str: string, color: string): Draw {
   return (ctx, w, h) => {

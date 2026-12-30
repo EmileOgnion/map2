@@ -42,9 +42,12 @@ export class Wanted {
     const g = this.game, p = g.player;
     if (!this.level) { this.seen = false; return; }
     const police = g.traffic.police;
-    let active = 0;
-    for (const v of police) if (v.driver === 'police') active++;
-    if ((this.dispatchT -= dt) <= 0 && active < this.level && police.length < 8) {
+    let active = 0, mcvs = 0;
+    for (const v of police) if (v.driver === 'police') { active++; if (v.kind === 'mcv') mcvs++; }
+    if ((this.dispatchT -= dt) <= 0 && this.level >= 4 && mcvs < this.level - 3 && police.length < 10) {
+      this.dispatchT = 2.5;
+      if (g.traffic.spawnPolice('mcv')) g.hud.notify('陸上自衛隊 16式機動戦闘車が出動！', 'warn');
+    } else if ((this.dispatchT -= dt) <= 0 && active - mcvs < this.level && police.length < 8) {
       this.dispatchT = 2.5;
       g.traffic.spawnPolice();
     }

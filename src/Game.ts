@@ -23,7 +23,7 @@ import { Pedestrians, Ped } from './ai/Pedestrians';
 import { Hud, Blip } from './ui/Hud';
 import { TouchControls } from './ui/Touch';
 import { GamepadControls } from './core/Gamepad';
-import { BOUND, clamp } from './config';
+import { BOUND, clamp, angleDiff } from './config';
 import { askNextMap } from './ui/mapEdge';
 import { savePhoto } from './ui/photo';
 import { addModels } from './world/Models';
@@ -70,6 +70,7 @@ export class Game {
   weapon: Weapon = 'pistol';
   readonly ammo: Record<Weapon, number> = { fist: 0, pistol: 36, ak47: 90, rocket: 6, sniper: 12 };
   private fireT = 0;
+  private attackGunT = 0;
 
   state: GameState = 'menu';
   readonly modelsReady: Promise<void>;
@@ -130,6 +131,13 @@ export class Game {
     for (const at of CELL_ID === PLANE_MAP ? HELI_BY_PLANE : HELIPADS) {
       const s = this.city.clearSpot(at.x, at.z, 5.5);
       const h = new Helicopter({ x: s.x, z: s.z, heading: Math.PI }, this.city);
+      this.helis.push(h);
+      this.scene.add(h.group);
+    }
+    for (const at of [{ x: 120, z: -120 }, { x: -120, z: 120 }]) {
+      const h = new Helicopter({ x: at.x, z: at.z, heading: 0 }, this.city, true);
+      h.pos.y = 90;
+      h.sync();
       this.helis.push(h);
       this.scene.add(h.group);
     }
@@ -549,6 +557,7 @@ export class Game {
 
     // --- characters
     this.updateHelis(dt);
+    this.updateAttackHelis(dt);
     this.updateTrains(dt);
     // round it goes; a rider is carried instead of walking, and gets off after one turn (Shift hurries it)
     const aboard = !!this.wheel?.riding;
@@ -873,6 +882,30 @@ export class Game {
       if (h.impact > 4) {
         this.audio.crash(h.impact, h.pos.distanceTo(p.pos));
         if (h === this.heli) this.rig.shake = 0.5;
+      }
+
+    }
+  }
+
+  private updateAttackHelis(dt: number) {
+    const p = this.player;
+    this.attackGunT = Math.max(0, this.attackGunT - dt);
+    for (const h of this.helis) {
+      if (!(h instanceof Helicopter) || !h.attack) continue;
+      const dx = p.pos.x - h.pos.x, dz = p.pos.z - h.pos.z, d = Math.hypot(dx, dz);
+      const want = Math.atan2(dx, dz);
+      h.heading += angleDiff(want, h.heading) * (1 - Math.exp(-2 * dt));
+      const circle = d < 90 ? 1.3 : 0;
+      h.vel.x = Math.sin(h.heading + circle) * 14;
+      h.vel.z = Math.cos(h.heading + circle) * 14;
+      h.pos.y = 90;
+      h.update(dt, null, this.city);
+      if (d < 260 && this.attackGunT <= 0) {
+        this.attackGunT = .35;
+        this.effects.tracer(h.pos.x, h.pos.y - 1, h.pos.z, p.pos.x, p.pos.y + 1, p.pos.z);
+        this.audio.shot(d);
+        this.damagePlayer(5);
+        this.wanted.crime(2, 4, '空中機関銃');
       }
     }
   }
