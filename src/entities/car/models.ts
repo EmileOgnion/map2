@@ -677,11 +677,12 @@ function bus(): CarDef {
 }
 
 // ------------------------------------------------------------------ registry
-export type CarKind = 'prius' | 'taxi' | 'alphard' | 'ambulance' | 'firetruck' | 'bus';
+export type CarKind = 'prius' | 'taxi' | 'alphard' | 'police' | 'ambulance' | 'firetruck' | 'bus';
 const makers: Record<CarKind, () => CarDef> = {
   prius: () => prius(false),
   taxi: () => prius(true),
   alphard,
+  police: () => prius(false),
   ambulance,
   firetruck: rescueTruck,
   bus,

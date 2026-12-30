@@ -10,6 +10,25 @@ export class GameAudio {
   private noiseBuf!: AudioBuffer;
   muted = false;
 
+  blip(freq: number, duration = .2, type: OscillatorType = 'sine') {
+    if (!this.ctx || this.muted) return;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(.12, this.ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, this.ctx.currentTime + duration);
+    o.connect(g).connect(this.master); o.start(); o.stop(this.ctx.currentTime + duration);
+  }
+
+  shot(distance = 0) {
+    if (!this.ctx || this.muted) return;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(170, this.ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(45, this.ctx.currentTime + .11);
+    g.gain.setValueAtTime(Math.max(.025, .18 - distance * .0007), this.ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, this.ctx.currentTime + .12);
+    o.connect(g).connect(this.master); o.start(); o.stop(this.ctx.currentTime + .13);
+  }
+
   /** Must be called from a user gesture. Safe to call repeatedly. */
   init() {
     if (this.ctx) {

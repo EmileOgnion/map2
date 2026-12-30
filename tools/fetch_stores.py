@@ -7,7 +7,8 @@ and only chains the game knows how to draw (see BRANDS; the kinds match SPECS in
 Output: [[kind, x, z, branch], ...] in local metres (x = east, z = south), the same frame as map.json.
 Run:  python tools/fetch_stores.py <map id>   (see cells.py; the raw download is cached in tools/.cache)
 """
-import json, math, os, re, time, urllib.parse, urllib.request
+import json, math, os, re, time, urllib.parse, urllib.request, ssl
+
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -65,7 +66,7 @@ def fetch():
         for host in ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']:
             try:
                 req = urllib.request.Request(host, data=body, headers={'User-Agent': 'open-world-map-baker/1.0'})
-                raw = urllib.request.urlopen(req, timeout=150).read()
+                raw = urllib.request.urlopen(req, context=ssl._create_unverified_context(), timeout=150).read()
                 if raw[:1] == b'{':
                     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
                     open(CACHE, 'wb').write(raw)

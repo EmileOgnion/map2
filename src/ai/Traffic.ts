@@ -33,6 +33,7 @@ const CRUISE = [13, 11, 9.5, 7, 6, 5, 5];
 export class Traffic {
   private respawnTick = 0;
   time = 0;
+  readonly police: Vehicle[] = [];
 
   constructor(private game: Game) {
     for (let k = 0; k < AI_COUNT; k++) this.spawnTraffic(true);
@@ -166,6 +167,25 @@ export class Traffic {
   }
 
   // ------------------------------------------------------------------ update
+  spawnPolice() {
+    const r = this.newRoute();
+    const s = this.pickSpawn(80, 180, r);
+    if (!s) return false;
+    const v = this.game.addVehicle('police', s.x, s.z, s.heading, 0xf2f2f2);
+    v.place(s.x, s.z, s.heading);
+    v.settle(this.game.city, deckAt(r.edge, s.x, s.z));
+    v.ai = r;
+    v.driver = 'police';
+    v.vx = Math.sin(s.heading) * 20;
+    v.vz = Math.cos(s.heading) * 20;
+    this.police.push(v);
+    return true;
+  }
+
+  standDown() {
+    for (const v of this.police) if (v.driver === 'police') v.driver = 'none';
+  }
+
   update(dt: number) {
     const g = this.game, p = g.player;
     this.time += dt;
@@ -174,6 +194,17 @@ export class Traffic {
       if (v.driver === 'ai') {
         aiCount++;
         this.drive(v, dt);
+      } else if (v.driver === 'police') {
+        const p = g.player, dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z;
+        const d = Math.hypot(dx, dz);
+        const want = Math.atan2(dx, dz);
+        v.heading += angleDiff(want, v.heading) * (1 - Math.exp(-2.8 * dt));
+        const target = Math.min(42, 8 + d * .22);
+        const accel = target > v.speed ? 13 : 20;
+        v.throttle = Math.sign(target - v.speed) * Math.min(1, Math.abs(target - v.speed) / accel);
+        v.steer = angleDiff(want, v.heading) * 2;
+        v.update(dt, this.game.city, 1);
+        if (d > 400) { v.driver = 'none'; this.police.splice(this.police.indexOf(v), 1); }
       }
     }
 

@@ -4,7 +4,7 @@ import { BOUND, clamp, damp, angleDiff } from '../config';
 import { carAssets, rigMesh, CarAssets, DoorRole } from './car/CarKit';
 import { carDef } from './car/models';
 
-export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'ambulance' | 'firetruck' | 'bus';
+export type VehicleKind = 'prius' | 'alphard' | 'taxi' | 'police' | 'ambulance' | 'firetruck' | 'bus';
 export interface VehicleSpec {
   name: string;
   wheel: number; // tyre diameter
@@ -20,13 +20,14 @@ export const SPECS: Record<VehicleKind, VehicleSpec> = {
   prius: { name: 'プリウス', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 40, accel: 10.5, grip: 7.6, colors: PRIUS_COLORS },
   alphard: { name: 'アルファード', wheel: 0.74, len: 5.0, wid: 1.9, maxSpeed: 34, accel: 8.2, grip: 6.6, colors: [0xf6f5f0, 0xf6f5f0, 0x17181b, 0xc4c8cc, 0x3b3f46] },
   taxi: { name: 'プリウス タクシー', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 38, accel: 10, grip: 7.4, colors: [0xf7c21a] },
+  police: { name: 'パトカー', wheel: 0.68, len: 4.6, wid: 1.8, maxSpeed: 46, accel: 13, grip: 8, colors: [0xf2f2f2] },
   ambulance: { name: '救急車', wheel: 0.78, len: 5.6, wid: 1.95, maxSpeed: 38, accel: 9, grip: 6.8, colors: [0xf4f4f1] },
   firetruck: { name: '消防車', wheel: 1.02, len: 7.6, wid: 2.35, maxSpeed: 31, accel: 6.2, grip: 6, colors: [0xd3191c] },
   bus: { name: 'バス', wheel: 0.96, len: 8.4, wid: 2.34, maxSpeed: 27, accel: 5.2, grip: 6, colors: [0xf1ead6] },
 };
 
 
-export type Driver = 'none' | 'player' | 'ai';
+export type Driver = 'none' | 'player' | 'ai' | 'police';
 
 // the player's manual gearbox: top speed of each gear in km/h for a 144 km/h Prius; other vehicles scale with their own top speed
 const GEAR_TOPS = [15, 30, 50, 80, 120, 144];

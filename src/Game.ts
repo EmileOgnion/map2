@@ -17,6 +17,8 @@ import { Airplane } from './entities/Airplane';
 import { Train } from './entities/Train';
 import { Graphics } from './core/Graphics';
 import { Traffic } from './ai/Traffic';
+import { Officers } from './ai/Officers';
+import { Wanted } from './systems/Wanted';
 import { Pedestrians, Ped } from './ai/Pedestrians';
 import { Hud, Blip } from './ui/Hud';
 import { TouchControls } from './ui/Touch';
@@ -29,6 +31,7 @@ import { addModels } from './world/Models';
 /** Anything the player can fly: both classes expose the same controls-and-state interface. */
 export type Aircraft = Helicopter | Airplane;
 export type GameState = 'menu' | 'playing' | 'paused';
+export type Weapon = 'fist' | 'pistol' | 'ak47' | 'rocket' | 'sniper';
 const CAR_HINT_SECONDS = 6;
 const camFwd = { x: 0, z: 0 };
 const tmp = { x: 0, z: 0 };
@@ -62,6 +65,11 @@ export class Game {
   readonly vehicles: Vehicle[] = [];
   readonly peds: Pedestrians;
   readonly traffic: Traffic;
+  readonly officers: Officers;
+  readonly wanted: Wanted;
+  weapon: Weapon = 'pistol';
+  readonly ammo: Record<Weapon, number> = { fist: 0, pistol: 36, ak47: 90, rocket: 6, sniper: 12 };
+  private fireT = 0;
 
   state: GameState = 'menu';
   readonly modelsReady: Promise<void>;
@@ -117,6 +125,8 @@ export class Game {
     this.resetPlayer();
     this.peds = new Pedestrians(this);
     this.traffic = new Traffic(this);
+    this.officers = new Officers(this);
+    this.wanted = new Wanted(this);
     for (const at of CELL_ID === PLANE_MAP ? HELI_BY_PLANE : HELIPADS) {
       const s = this.city.clearSpot(at.x, at.z, 5.5);
       const h = new Helicopter({ x: s.x, z: s.z, heading: Math.PI }, this.city);
@@ -438,6 +448,8 @@ export class Game {
       this.env.update(dt * 0.2, this.player.pos, this.camera);
       this.city.setNight(this.env.night);
       this.traffic.update(dt);
+      this.officers.update(dt);
+      this.wanted.update(dt);
       this.updateTrains(dt);
       this.wheel?.update(dt, this.env.night);
       for (const v of this.vehicles) v.update(dt, this.city, 1);
@@ -467,8 +479,15 @@ export class Game {
 
   private step(dt: number) {
     const p = this.player, input = this.input;
+    this.fireT = Math.max(0, this.fireT - dt);
     this.playTime += dt;
     // --- interaction
+    if (input.wasPressed('Digit1')) this.weapon = 'fist';
+    if (input.wasPressed('Digit2')) this.weapon = 'pistol';
+    if (input.wasPressed('Digit3')) this.weapon = 'ak47';
+    if (input.wasPressed('Digit4')) this.weapon = 'rocket';
+    if (input.wasPressed('Digit5')) this.weapon = 'sniper';
+    if (!p.vehicle && !this.heli && (input.wasPressed('KeyF') || input.wasPressed('Mouse0'))) this.fireWeapon();
     const near = p.vehicle || this.heli ? null : this.nearestVehicle(p.pos.x, p.pos.z, 4.2);
     this.nearHeli = null;
     if (!p.vehicle && !this.heli)
@@ -589,6 +608,69 @@ export class Game {
     h.target.position.set(car.pos.x + fx * 24, car.pos.y, car.pos.z + fz * 24);
   }
 
+  damagePlayer(amount: number) {
+    this.player.health = Math.max(0, this.player.health - amount);
+    if (this.player.health <= 0) {
+      this.player.dead = true;
+      this.hud.notify('逮捕された／負傷した', 'warn');
+    }
+  }
+
+  busted() {
+    if (this.player.dead) return;
+    this.player.dead = true;
+    this.wanted.clear(true);
+    this.hud.banner('BUSTED', '逮捕された', '#5aa0ff');
+  }
+
+  onOfficerDown(reason: string) {
+    this.wanted.crime(3, 5, reason);
+  }
+
+  private fireWeapon() {
+    if (this.fireT > 0 || this.player.dead) return;
+    const w = this.weapon;
+    if (w !== 'fist' && this.ammo[w] <= 0) { this.hud.notify('弾切れ', 'warn'); return; }
+    const interval = w === 'pistol' ? .3 : w === 'ak47' ? .09 : w === 'sniper' ? 1.1 : w === 'rocket' ? 1.2 : .45;
+    this.fireT = interval;
+    const p = this.player, look = this.camera.matrixWorld.elements;
+    const fx = -look[8], fz = -look[10], reach = w === 'sniper' ? 280 : w === 'rocket' ? 150 : w === 'ak47' ? 120 : 85;
+    let targetX = p.pos.x + fx * reach, targetZ = p.pos.z + fz * reach;
+    let best = Infinity, bestOfficer: any = null, bestPed: any = null;
+    const test = (x: number, z: number, obj: any, ped = false) => {
+      const dx = x - p.pos.x, dz = z - p.pos.z, d = Math.hypot(dx, dz);
+      const dot = (dx * fx + dz * fz) / (d || 1);
+      if (d < reach && dot > .94 && d < best) { best = d; bestOfficer = ped ? null : obj; bestPed = ped ? obj : null; targetX = x; targetZ = z; }
+    };
+    for (const o of this.officers.list) if (!o.down) test(o.pos.x, o.pos.z, o);
+    for (const q of this.peds.list) if (q.state !== 'down') test(q.pos.x, q.pos.z, q, true);
+    if (w === 'fist') {
+      if (bestOfficer) {
+        if (this.officers.hurt(bestOfficer, 34, fx, fz)) this.onOfficerDown('警官への暴行');
+        else this.wanted.crime(2, 3, '警官への暴行');
+      } else if (bestPed) this.peds.knockDown(bestPed, fx * 3, fz * 3);
+      return;
+    }
+    this.ammo[w]--;
+    this.audio.shot(best);
+    this.effects.tracer(p.pos.x, p.pos.y + 1.35, p.pos.z, targetX, p.pos.y + 1.1, targetZ);
+    if (w === 'rocket') {
+      this.effects.sparks(targetX, p.pos.y + 1, targetZ, 30);
+      for (const o of this.officers.list) if (!o.down && Math.hypot(o.pos.x - targetX, o.pos.z - targetZ) < 8) this.officers.hurt(o, 300, fx, fz);
+      for (const q of this.peds.list) if (q.state !== 'down' && Math.hypot(q.pos.x - targetX, q.pos.z - targetZ) < 8) this.peds.knockDown(q, fx * 5, fz * 5);
+      this.wanted.crime(3, 5, '爆発');
+      return;
+    }
+    if (bestOfficer) {
+      const damage = w === 'sniper' ? 100 : w === 'ak47' ? 55 : 40;
+      if (this.officers.hurt(bestOfficer, damage, fx, fz)) this.onOfficerDown('警官を銃撃');
+      else this.wanted.crime(3, 4, '警官を銃撃');
+    } else if (bestPed) {
+      this.peds.knockDown(bestPed, fx * 4, fz * 4);
+      this.wanted.crime(2, 4, '銃撃');
+    } else this.wanted.crime(1, 3, '発砲');
+  }
+
   private updateHud(near: Vehicle | null, car: Vehicle | null) {
     const p = this.player;
     this.prompt = null; // only what applies this frame is shown
@@ -601,6 +683,7 @@ export class Game {
       else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
       else if (car && this.carHint > 0) this.prompt = ['E', `${car.spec.name}から降りる<br><b>R / F</b>シフトアップ / ダウン（パッド: Y / X）`];
     }
+
     this.hud.setPrompt(this.prompt ? this.prompt[0] : null, this.prompt ? this.prompt[1] : '');
     this.hud.update({
       clock: this.env.clock,
@@ -610,6 +693,12 @@ export class Game {
       carName: car ? car.spec.name : this.heli ? this.heli.title + '  高度 ' + Math.round(this.heli.pos.y) + 'm' : '',
       gear: car ? (car.speed < -0.5 ? 'R' : car.gear + '速') : '',
       fps: this.fps,
+      money: 0,
+      health: Math.max(0, p.health),
+      wanted: this.wanted.level,
+      wantedFlash: this.wanted.level > 0 && !this.wanted.seen,
+      weapon: this.weapon === 'fist' ? '素手' : `${this.weapon === 'ak47' ? 'AK-47' : this.weapon === 'rocket' ? 'ロケットランチャー' : this.weapon === 'sniper' ? 'スナイパー' : 'ピストル'}  ${this.ammo[this.weapon] ?? 0}発`,
+      aim: this.weapon !== 'fist' && !car && !this.heli,
     });
     if (++this.mapTick % 2 === 0) {
       this.blips.length = 0;

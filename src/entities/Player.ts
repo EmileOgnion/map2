@@ -14,6 +14,8 @@ export class Player {
   readonly vel = new THREE.Vector3();
   heading = 0;
   onGround = true;
+  health = 100;
+  dead = false;
   vehicle: Vehicle | null = null;
   inHeli = false; // position is driven by the helicopter while true
   stepTimer = 0;

@@ -1,17 +1,21 @@
-import { IS_IOS, LOW_MEM_DEVICE } from '../engine';
 import { City } from '../world/City';
-import { CELL_ID, CELL_NAME, cellUrl } from '../world/cells';
-import { openJapanPicker } from './japanPicker';
-import { GRAPHICS_LEVELS, GRAPHICS_LABEL, GraphicsLevel, savedLevel, saveLevel } from '../core/Graphics';
 
 export interface HudState {
+  money: number;
+  health: number;
+  wanted: number;
+  wantedFlash: boolean;
   clock: string;
   weather: string;
   district: string;
   speedKmh: number | null;
+  carHealth: number;
   carName: string;
-  gear: string; // the gear a car is in, or '' when there is none to show
+  objective: string | null;
+  timer: number | null;
   fps: number;
+  weapon: string;
+  aim: boolean;
 }
 export interface Blip {
   x: number;
@@ -25,22 +29,17 @@ export interface Blip {
 const CONTROLS: [string, string][] = [
   ['W A S D', '移動 / アクセル・ブレーキ・ハンドル'],
   ['マウス', 'カメラ操作'],
-  ['C（パッド: 右スティック押し込み）', '1人称 / 3人称の切り替え'],
   ['Shift', '走る'],
   ['Space', 'ジャンプ / ハンドブレーキ'],
-  ['E', '車に乗る・降りる（観覧車も）'],
+  ['E', '車に乗る・降りる'],
+  ['F / 左クリック', 'ミッション開始・攻撃'],
+  ['1 / 2 / 3 / 4', '素手 / ピストル / AK-47 / ロケット'],
   ['ヘリ: Space / Shift', '上昇 / 下降（W A S D で飛行）'],
-  ['旅客機: W / S ・ Space / Shift', '加速 / 減速 ・ 機首上げ / 下げ'],
-  ['パッド: 左 / 右スティック', '移動・ハンドル / 視点'],
-  ['パッド: RT / LT / RB', 'アクセル / ブレーキ / バック'],
-  ['パッド: Y / X（キー: R / F）', 'シフトアップ / ダウン'],
-  ['パッド: LB ・ Start', '乗り降り ・ 一時停止'],
-  ['パッド: A ・ B', 'ジャンプ・車のブレーキ・上昇 ・ 走る・下降'],
-  ['M（パッド: Back）', 'マップ全体と現在地の表示'],
-  ['V（パッド: 十字キー上）', '写真を保存'],
+  ['H', 'クラクション'],
+  ['R', 'ラジオ ON/OFF'],
+  ['M', 'ミッション中止'],
   ['T / Y', '時間を進める / 天候切替'],
   ['ESC / P', '一時停止・操作確認'],
-  ['タッチ操作', '左半分: 移動スティック / 右半分: 視点 / ボタン'],
 ];
 
 const el = (tag: string, cls = '', html = '') => {
@@ -50,155 +49,49 @@ const el = (tag: string, cls = '', html = '') => {
   return e;
 };
 
-type Backend = 'webgpu' | 'webgl2';
-type GraphicsChoice = { level: () => GraphicsLevel; set: (l: GraphicsLevel) => void };
-
-function controlsHtml() {
-  return (
-    '<div class="keys">' + CONTROLS.map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('') + '</div>' +
-    '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）</div>'
-  );
-}
-function graphicsRow(backend: Backend, graphics: GraphicsChoice | null, notify: (text: string) => void) {
-  const wrap = el('div', '');
-  const row = el('div', 'gfx', '<span>グラフィック</span>');
-  const buttons = GRAPHICS_LEVELS.map((l) => {
-    const b = el('button', '', GRAPHICS_LABEL[l]) as HTMLButtonElement;
-    b.onclick = () => {
-      graphics?.set(l);
-      paint();
-    };
-    row.append(b);
-    return b;
-  });
-  const paint = () => buttons.forEach((b, i) => b.classList.toggle('on', GRAPHICS_LEVELS[i] === graphics?.level()));
-  paint();
-
-  const apiRow = el('div', 'gfx', '<span>描画エンジン</span>');
-  const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-  for (const [id, label] of [['webgpu', IS_IOS ? 'WebGPU (試験)' : 'WebGPU (優先)'], ['webgl2', 'WebGL2']] as const) {
-    const b = el('button', backend === id ? 'on' : '', label) as HTMLButtonElement;
-    b.onclick = () => {
-      if (backend === id) return;
-      const u = new URL(location.href);
-      if (id === 'webgpu') {
-        if (!hasWebGpu) {
-          notify('この環境は WebGPU 非対応のため WebGL2 で動作しています');
-          return;
-        }
-        if (IS_IOS) {
-          u.searchParams.set('backend', 'webgpu');
-          location.href = u.toString();
-        } else if (u.searchParams.get('backend')?.toLowerCase() === 'webgl2') {
-          u.searchParams.delete('backend');
-          location.href = u.toString();
-        } else {
-          notify('この環境はハードウェア WebGPU 非対応のため WebGL2 で動作しています');
-        }
-      } else {
-        u.searchParams.set('backend', 'webgl2');
-        location.href = u.toString();
-      }
-    };
-    apiRow.append(b);
-  }
-
-  wrap.append(
-    row,
-    apiRow,
-    el('div', 'gfx-note', 'ローポリ: 軽量 ／ 高精細: 滑らかなモデル・反射・ブルーム（標準） ／ 最高: さらに高解像度。WebGPU 非対応環境は自動で WebGL2 へ切替。'),
-  );
-  return wrap;
-}
-function button(label: string, alt: boolean, fn: () => void) {
-  const b = el('button', 'btn' + (alt ? ' alt' : ''), label) as HTMLButtonElement;
-  b.onclick = fn;
-  return b;
-}
-
-/** Opens the map of Japan to choose what to play on; choosing reloads the page with it. */
-function cellRow() {
-  const b = el('button', 'btn alt cells', `マップ選択（今: ${CELL_NAME}）`) as HTMLButtonElement;
-  b.onclick = () => openJapanPicker((p) => (location.href = cellUrl(p.id, p.name)));
-  return b;
-}
-
-/** The title screen. It needs no map, so nothing of the town is loaded until Start is pressed. */
-export function showTitle(root: HTMLElement, onStart: () => void) {
-  const q = new URLSearchParams(location.search).get('backend')?.toLowerCase();
-  const backend: Backend = q === 'webgl2' ? 'webgl2' : q === 'webgpu' || (!IS_IOS && 'gpu' in navigator) ? 'webgpu' : 'webgl2';
-  let level = savedLevel();
-  const overlay = el('div', 'overlay title-screen');
-  const card = el('div', 'card', `<h1 class="title">CITY MAP</h1><div class="subtitle">マップ: ${CELL_NAME}</div>`);
-  const note = el('div', 'gfx-note');
-  let done = false;
-  const start = () => {
-    if (done) return;
-    done = true;
-    overlay.remove();
-    onStart();
-  };
-  card.append(
-    button('スタート', false, start),
-    cellRow(),
-    graphicsRow(backend, { level: () => level, set: (l) => saveLevel((level = l)) }, (text) => (note.textContent = text)),
-    note,
-  );
-  card.insertAdjacentHTML('beforeend', controlsHtml());
-  overlay.append(card);
-  root.append(overlay);
-  // a controller's A or Start begins too
-  let was = true; // a button still held from the page before does not count
-  const poll = () => {
-    if (done) return;
-    if (document.querySelector('.japan')) return void requestAnimationFrame(poll); // choosing a place
-    const held = Array.from(navigator.getGamepads?.() ?? []).some((p) => p?.buttons[0]?.pressed || p?.buttons[9]?.pressed);
-    if (held && !was) return start();
-    was = held;
-    requestAnimationFrame(poll);
-  };
-  poll();
-}
-
 export class Hud {
+  private money = el('div', 'money');
+  private stars = el('div', 'stars');
   private clock = el('div', 'clock');
   private fps = el('div', 'fps');
+  private weapon = el('div', 'clock');
+  private cross = el('div', 'cross hidden');
   private map = document.createElement('canvas');
   private ctx: CanvasRenderingContext2D;
+  private healthBar = el('div', 'bar', '<div></div>');
   private district = el('div', 'district');
   private br = el('div', 'hud-br hidden');
   private speed = el('div', 'speed');
   private carName = el('div', 'carname');
-  private gear = el('div', 'gear');
+  private carBar = el('div', 'bar', '<div></div>');
+  private objective = el('div', 'objective hidden');
   private prompt = el('div', 'prompt hidden');
   private notes = el('div', 'notes');
+  private bannerHost = el('div');
   private overlay = el('div', 'overlay hidden');
+  private fade = el('div', 'fade');
   private hudRoot = el('div');
   private last: Partial<HudState> = {};
   private mapImg = document.createElement('canvas');
-  private photo = document.createElement('canvas'); // the aerial photo as it is, for the whole-map view
-  private bigMap = el('div', 'bigmap hidden');
   private promptText: string | null = null;
 
   constructor(root: HTMLElement, private city: City) {
     const tr = el('div', 'hud-tr');
-    tr.append(this.clock);
+    tr.append(this.money, this.stars, this.clock, this.weapon);
     const bl = el('div', 'hud-bl');
     this.map.className = 'minimap';
     this.map.width = this.map.height = 200;
     this.ctx = this.map.getContext('2d')!;
-    bl.append(this.map, this.district);
-    this.br.append(this.speed, this.gear, this.carName);
-    this.hudRoot.append(this.fps, tr, bl, this.br, this.prompt, this.notes);
-    root.append(this.hudRoot, this.bigMap, this.overlay);
+    bl.append(this.map, this.healthBar, this.district);
+    this.br.append(this.speed, this.carName, this.carBar);
+    this.hudRoot.append(this.cross, this.fps, tr, bl, this.br, this.objective, this.prompt, this.notes, this.bannerHost);
+    root.append(this.fade, this.hudRoot, this.overlay);
+    this.stars.innerHTML = '<span>★</span>'.repeat(5);
     // minimap base: the aerial photo with the road network drawn over it
-    const d = city.data, mw = LOW_MEM_DEVICE ? 512 : 1024, mh = Math.round((mw * d.hz) / d.hx), k = mw / (2 * d.hx);
+    const d = city.data, mw = 1024, mh = Math.round((1024 * d.hz) / d.hx), k = mw / (2 * d.hx);
     this.mapImg.width = mw;
     this.mapImg.height = mh;
     const mc = this.mapImg.getContext('2d')!;
-    this.photo.width = mw;
-    this.photo.height = mh;
-    this.photo.getContext('2d')!.drawImage(d.ground, 0, 0, mw, mh);
     mc.drawImage(d.ground, 0, 0, mw, mh);
     mc.fillStyle = 'rgba(18,22,30,0.38)';
     mc.fillRect(0, 0, mw, mh);
@@ -220,16 +113,36 @@ export class Hud {
 
   update(s: HudState) {
     const L = this.last;
+    if (L.money !== s.money) this.money.textContent = '$' + Math.floor(s.money).toLocaleString('en-US');
+    if (L.wanted !== s.wanted) {
+      const kids = this.stars.children;
+      for (let i = 0; i < 5; i++) kids[i].className = i < s.wanted ? 'on' : '';
+    }
+    if (L.wantedFlash !== s.wantedFlash) this.stars.classList.toggle('flash', s.wantedFlash);
     if (L.clock !== s.clock || L.weather !== s.weather) this.clock.textContent = `${s.clock}  ·  ${s.weather}`;
+    if (L.health !== s.health) {
+      (this.healthBar.firstChild as HTMLElement).style.width = Math.max(0, s.health) + '%';
+      this.healthBar.classList.toggle('low', s.health < 30);
+    }
     if (L.district !== s.district) this.district.textContent = s.district;
     const inCar = s.speedKmh !== null;
     if ((L.speedKmh !== null && L.speedKmh !== undefined) !== inCar) this.br.classList.toggle('hidden', !inCar);
     if (inCar) {
       if (L.speedKmh !== s.speedKmh) this.speed.innerHTML = `${s.speedKmh}<small>km/h</small>`;
       if (L.carName !== s.carName) this.carName.textContent = s.carName;
-      if (L.gear !== s.gear) this.gear.textContent = s.gear;
+      if (L.carHealth !== s.carHealth) (this.carBar.firstChild as HTMLElement).style.width = Math.max(0, s.carHealth) + '%';
     }
-    if (L.fps !== s.fps) this.fps.textContent = `${s.fps} FPS · ${this.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}`;
+    if (L.objective !== s.objective || L.timer !== s.timer) {
+      this.objective.classList.toggle('hidden', !s.objective);
+      if (s.objective) {
+        const t = s.timer;
+        const timer = t === null ? '' : `<span class="timer ${t < 15 ? 'low' : ''}">${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}</span>`;
+        this.objective.innerHTML = s.objective + timer;
+      }
+    }
+    if (L.weapon !== s.weapon) this.weapon.textContent = s.weapon;
+    if (L.aim !== s.aim) this.cross.classList.toggle('hidden', !s.aim);
+    if (L.fps !== s.fps) this.fps.textContent = s.fps + ' FPS';
     this.last = { ...s };
   }
 
@@ -248,18 +161,42 @@ export class Hud {
     setTimeout(() => n.remove(), 5200);
   }
 
+  banner(title: string, sub: string, color: string, ms = 3200) {
+    this.bannerHost.innerHTML = '';
+    const b = el('div', 'banner', `<h1 style="color:${color}">${title}</h1><p>${sub}</p>`);
+    this.bannerHost.append(b);
+    setTimeout(() => b.remove(), ms);
+  }
 
+  setFade(on: boolean) {
+    this.fade.classList.toggle('on', on);
+  }
 
-  /** Set by the game: active GPU backend ('webgpu' | 'webgl2'). */
-  backend: 'webgpu' | 'webgl2' = 'webgl2';
-  /** Set by the game: current graphics quality and how to change it. */
-  graphics: { level: () => GraphicsLevel; set: (l: GraphicsLevel) => void } | null = null;
-  showPause(onResume: () => void, onRestart: () => void, stats: string) {
+  private controlsHtml() {
+    return (
+      '<div class="keys">' + CONTROLS.map(([k, v]) => `<div><b>${k}</b><span>${v}</span></div>`).join('') + '</div>' +
+      '<div class="credits">地図データ © OpenStreetMap contributors ／ 航空写真・標高: 国土地理院（地理院タイル）</div>'
+    );
+  }
+  private button(label: string, alt: boolean, fn: () => void) {
+    const b = el('button', 'btn' + (alt ? ' alt' : ''), label) as HTMLButtonElement;
+    b.onclick = fn;
+    return b;
+  }
+
+  showMenu(hasSave: boolean, onNew: () => void, onContinue: () => void) {
+    const card = el('div', 'card', `<h1 class="title">VELA BAY</h1><div class="subtitle">OSAKA ・ 通天閣 / 天王寺</div>`);
+    if (hasSave) card.append(this.button('つづきから', false, onContinue));
+    card.append(this.button('ニューゲーム', hasSave, onNew));
+    card.insertAdjacentHTML('beforeend', this.controlsHtml());
+    this.overlay.innerHTML = '';
+    this.overlay.append(card);
+    this.overlay.classList.remove('hidden');
+  }
+  showPause(onResume: () => void, onSave: () => void, onNew: () => void, stats: string) {
     const card = el('div', 'card', `<h1 class="title" style="font-size:44px">PAUSE</h1><div class="subtitle">${stats}</div>`);
-    card.append(button('再開', false, onResume), button('最初から', true, onRestart));
-    card.append(cellRow());
-    card.append(graphicsRow(this.backend, this.graphics, (text) => this.notify(text, 'warn')));
-    card.insertAdjacentHTML('beforeend', controlsHtml());
+    card.append(this.button('再開', false, onResume), this.button('セーブ', true, onSave), this.button('ニューゲーム（最初から）', true, onNew));
+    card.insertAdjacentHTML('beforeend', this.controlsHtml());
     this.overlay.innerHTML = '';
     this.overlay.append(card);
     this.overlay.classList.remove('hidden');
@@ -269,41 +206,6 @@ export class Hud {
   }
   get overlayOpen() {
     return !this.overlay.classList.contains('hidden');
-  }
-
-  /** The whole cell from the air, north up, with an arrow where the player is and which way they face. */
-  showMap(px: number, pz: number, heading: number) {
-    const { hx, hz } = this.city.data, canvas = document.createElement('canvas');
-    const w = (canvas.width = this.photo.width), h = (canvas.height = this.photo.height), ctx = canvas.getContext('2d')!;
-    ctx.drawImage(this.photo, 0, 0);
-    const k = w / 1000;
-    ctx.translate(((px + hx) / (2 * hx)) * w, ((pz + hz) / (2 * hz)) * h);
-    ctx.lineWidth = 4 * k;
-    ctx.strokeStyle = '#ff2d2d';
-    ctx.beginPath();
-    ctx.arc(0, 0, 30 * k, 0, 6.3);
-    ctx.stroke();
-    ctx.rotate(Math.atan2(Math.cos(heading), Math.sin(heading)) + Math.PI / 2);
-    ctx.scale(k * 2.4, k * 2.4);
-    ctx.fillStyle = '#ff2d2d';
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, -10);
-    ctx.lineTo(7, 8);
-    ctx.lineTo(0, 4);
-    ctx.lineTo(-7, 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    this.bigMap.replaceChildren(el('div', '', `${CELL_NAME}（上が北） ・ M で閉じる`), canvas);
-    this.bigMap.classList.remove('hidden');
-  }
-  hideMap() {
-    this.bigMap.classList.add('hidden');
-  }
-  get mapOpen() {
-    return !this.bigMap.classList.contains('hidden');
   }
 
   /** Rotating minimap: camera-forward is up. */
@@ -367,13 +269,10 @@ export class Hud {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     // north marker
     const nx = -sn * (c - 10) * -1, ny = -cs * (c - 10);
-    ctx.fillStyle = '#ff2d2d';
-    ctx.font = 'bold 14px sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.strokeStyle = '#fff'; // an edge, so that red shows on the dark map
-    ctx.lineWidth = 3;
-    ctx.strokeText('N', c + nx, c + ny);
     ctx.fillText('N', c + nx, c + ny);
   }
 }

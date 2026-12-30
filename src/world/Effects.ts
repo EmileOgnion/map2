@@ -50,6 +50,13 @@ export class Effects {
     for (let k = 0; k < n; k++)
       this.emit(x, y, z, (Math.random() - 0.5) * 9, Math.random() * 5 + 1, (Math.random() - 0.5) * 9, 0.3 + Math.random() * 0.4, 0.12, 3, 2, 0.6, 14, 0);
   }
+  tracer(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) {
+    const n = 8;
+    for (let k = 0; k < n; k++) {
+      const f = k / (n - 1);
+      this.sparks(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f, z1 + (z2 - z1) * f, 1);
+    }
+  }
   dust(x: number, z: number, y = 0) {
     this.emit(x, y + 0.2, z, (Math.random() - 0.5) * 1.5, 0.6, (Math.random() - 0.5) * 1.5, 0.8, 0.45, 0.75, 0.72, 0.66, 0, 1.5);
   }
