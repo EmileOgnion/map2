@@ -49,6 +49,15 @@ const el = (tag: string, cls = '', html = '') => {
   return e;
 };
 
+export function showTitle(root: HTMLElement, onStart: () => void) {
+  const card = el('div', 'card', '<h1 class="title">VELA BAY</h1><div class="subtitle">OSAKA ・ 通天閣 / 天王寺</div>');
+  const button = el('button', 'btn', 'START') as HTMLButtonElement;
+  button.onclick = onStart;
+  card.append(button);
+  root.innerHTML = '';
+  root.append(card);
+}
+
 export class Hud {
   private money = el('div', 'money');
   private stars = el('div', 'stars');
