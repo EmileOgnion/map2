@@ -75,7 +75,7 @@ export class CameraRig {
     }
   }
 
-  update(dt: number, input: Input, target: THREE.Vector3, vehicleHeading: number | null, speed: number, world: CollisionWorld) {
+  update(dt: number, input: Input, target: THREE.Vector3, vehicleHeading: number | null, speed: number, world: CollisionWorld | null) {
     const sens = 0.0024;
     if (input.mouseDX !== 0 || input.mouseDY !== 0) this.idle = 0;
     else this.idle += dt;
@@ -108,7 +108,7 @@ export class CameraRig {
     const steps = 10;
     for (let i = 1; i <= steps; i++) {
       const t = (this.dist * i) / steps;
-      if (world.pointBlocked(this.focus.x + dx * t, this.focus.y + dy * t, this.focus.z + dz * t, 0.35)) {
+      if (world?.pointBlocked(this.focus.x + dx * t, this.focus.y + dy * t, this.focus.z + dz * t, 0.35)) {
         d = Math.max(0.6, (this.dist * (i - 1)) / steps);
         break;
       }

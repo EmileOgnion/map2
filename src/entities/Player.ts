@@ -18,6 +18,7 @@ export class Player {
   dead = false;
   vehicle: Vehicle | null = null;
   inHeli = false; // position is driven by the helicopter while true
+  interior = false;
   stepTimer = 0;
   onStep: () => void = () => {};
   onJump: () => void = () => {};
@@ -61,14 +62,20 @@ export class Player {
     this.pos.y += this.vel.y * dt;
 
     // static collision, then world bounds (the shoreline)
-    if (city.collision.resolveCircle(this.pos, RADIUS, this.pos.y + 0.3, push)) {
+    if (this.interior) {
+      this.pos.x = clamp(this.pos.x, 9995, 10005);
+      this.pos.z = clamp(this.pos.z, 9995, 10005);
+      if (this.pos.y <= 0) { this.pos.y = 0; this.vel.y = 0; this.onGround = true; }
+    } else if (city.collision.resolveCircle(this.pos, RADIUS, this.pos.y + 0.3, push)) {
       const vn = this.vel.x * push.x + this.vel.z * push.z;
       if (vn < 0) { this.vel.x -= push.x * vn; this.vel.z -= push.z * vn; }
     }
-    this.pos.x = clamp(this.pos.x, -BOUND.x, BOUND.x);
-    this.pos.z = clamp(this.pos.z, -BOUND.z, BOUND.z);
+    if (!this.interior) {
+      this.pos.x = clamp(this.pos.x, -BOUND.x, BOUND.x);
+      this.pos.z = clamp(this.pos.z, -BOUND.z, BOUND.z);
+    }
 
-    const ground = city.roadHeight(this.pos.x, this.pos.z, this.pos.y);
+    const ground = this.interior ? 0 : city.roadHeight(this.pos.x, this.pos.z, this.pos.y);
     if (this.pos.y <= ground) {
       this.pos.y = ground;
       this.vel.y = 0;

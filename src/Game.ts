@@ -19,6 +19,7 @@ import { Graphics } from './core/Graphics';
 import { Traffic } from './ai/Traffic';
 import { Officers } from './ai/Officers';
 import { Wanted } from './systems/Wanted';
+import { Interior } from './world/Interior';
 import { Pedestrians, Ped } from './ai/Pedestrians';
 import { Hud, Blip } from './ui/Hud';
 import { TouchControls } from './ui/Touch';
@@ -67,6 +68,7 @@ export class Game {
   readonly traffic: Traffic;
   readonly officers: Officers;
   readonly wanted: Wanted;
+  readonly interior: Interior;
   weapon: Weapon = 'pistol';
   readonly ammo: Record<Weapon, number> = { fist: 0, pistol: 36, ak47: 90, rocket: 6, sniper: 12 };
   private fireT = 0;
@@ -128,6 +130,7 @@ export class Game {
     this.traffic = new Traffic(this);
     this.officers = new Officers(this);
     this.wanted = new Wanted(this);
+    this.interior = new Interior(this.scene, this.city.data, this.city);
     for (const at of CELL_ID === PLANE_MAP ? HELI_BY_PLANE : HELIPADS) {
       const s = this.city.clearSpot(at.x, at.z, 5.5);
       const h = new Helicopter({ x: s.x, z: s.z, heading: Math.PI }, this.city);
@@ -500,7 +503,12 @@ export class Game {
     this.nearHeli = null;
     if (!p.vehicle && !this.heli)
       for (const h of this.helis) if (h.canBoard(p.pos)) this.nearHeli = h;
-    if (input.wasPressed('KeyE') && !this.boarding) {
+    if (input.wasPressed('KeyE') && this.interior.active && this.interior.canExit(p)) this.interior.exit(p);
+    else if (input.wasPressed('KeyE') && this.interior.active) {}
+    else if (input.wasPressed('KeyE') && !this.boarding) {
+      const door = this.interior.nearestDoor(p.pos);
+      if (door) this.interior.enter(door, p);
+      else
       if (this.wheel?.riding) this.leaveWheel();
       else if (this.heli) this.exitHeli();
       else if (p.vehicle) this.exitVehicle();
@@ -601,7 +609,7 @@ export class Game {
       if (car) car.eye(this.eye);
       else this.eye.copy(p.pos).y += ride ? ride.camLift + 2 : 1.62;
       this.rig.updateFirst(dt, input, this.eye, heading, speed);
-    } else this.rig.update(dt, input, p.pos, heading, speed, this.city.collision);
+    } else     this.rig.update(dt, input, p.pos, heading, speed, p.interior ? null : this.city.collision);
     this.updateHeadlight(car);
     this.audio.update(!!car || !!ride, car ? car.speed : ride ? ride.spin * (16 + ride.airspeed * 0.4) : 0, car ? car.throttle : ride ? ride.spin : 0, this.env.rain);
 
@@ -684,13 +692,18 @@ export class Game {
     const p = this.player;
     this.prompt = null; // only what applies this frame is shown
     {
-      if (this.heli) {
+      if (this.interior.active) this.prompt = this.interior.canExit(p) ? ['E', '室内から出る'] : ['E', '出口の扉へ移動'];
+      else if (this.heli) {
         if (this.heli.pos.y - this.city.groundHeight(this.heli.pos.x, this.heli.pos.z) < 0.6 && this.heli.airspeed < 3) this.prompt = ['E', `${this.heli.title}から降りる`];
       } else if (this.wheel?.riding) this.prompt = ['E', '観覧車から降りる（Shift で早送り）'];
       else if (this.nearHeli) this.prompt = ['E', `${this.nearHeli.title}に乗る`];
       else if (!car && near) this.prompt = ['E', `${near.spec.name}に乗る${near.driver === 'ai' ? '（強奪）' : ''}`];
       else if (!car && this.wheel?.canBoard(p.pos)) this.prompt = ['E', '観覧車に乗る'];
       else if (car && this.carHint > 0) this.prompt = ['E', `${car.spec.name}から降りる<br><b>R / F</b>シフトアップ / ダウン（パッド: Y / X）`];
+      else {
+        const door = this.interior.nearestDoor(p.pos);
+        if (door) this.prompt = ['E', door.kind === 'police' ? '警察署に入る' : door.kind === 'shop' ? '店舗に入る' : door.kind === 'home' ? '住宅に入る' : '建物に入る'];
+      }
     }
 
     this.hud.setPrompt(this.prompt ? this.prompt[0] : null, this.prompt ? this.prompt[1] : '');

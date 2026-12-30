@@ -25,6 +25,7 @@ export function parseMap(raw: any, demBuf: ArrayBuffer): Omit<WorldData, 'stores
     origin: raw.origin,
     nodes, edges, adj,
     buildings: raw.buildings.map((b: any[]) => ({ h: b[0] / 10, pts: dm(b[1]) })),
+    named: (raw.named ?? []).map((n: any[]) => ({ name: n[0], x: n[1], z: n[2], h: n[3], area: n[4] })),
     green: raw.green.map(dm),
     water: (raw.water ?? []).map(dm),
     bare: (raw.bare ?? []).map(dm),

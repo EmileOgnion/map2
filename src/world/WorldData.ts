@@ -38,6 +38,7 @@ export interface WorldData {
   edges: Edge[];
   adj: number[][]; // edge ids touching each node
   buildings: { h: number; pts: Float32Array }[];
+  named: { name: string; x: number; z: number; h: number; area: number }[];
   green: Float32Array[];
   water: Float32Array[];
   bare: Float32Array[];
